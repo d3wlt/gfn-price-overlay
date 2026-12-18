@@ -9,6 +9,14 @@
   let busy = false;
   let checks = 0;
   let captureMs = null;
+  const KEY_TEST_CODES = ["F6", "F7", "F10"];
+  const KEY_TEST_EXPECTED = ["F6", "F7", "Shift+F7", "F10", "Option+1"];
+  const keysSeen = new Set();
+  let clickMode = false;
+  let lockedElement = null;
+  let panelClicks = 0;
+  let relockedByPage = false;
+  let clickStatus = null;
 
   function findVideo() {
     let best = null;
@@ -97,8 +105,19 @@
     return panel;
   }
 
+  function hostFor() {
+    const fs = document.fullscreenElement;
+    const canHold = fs && !(fs instanceof HTMLVideoElement || fs instanceof HTMLCanvasElement || fs instanceof HTMLIFrameElement);
+    return canHold ? fs : document.body || document.documentElement;
+  }
+
   function show(children, sticky) {
     const p = ensurePanel();
+    const host = hostFor();
+    if (p.parentNode !== host) {
+      if (p.matches(":popover-open")) p.hidePopover();
+      host.appendChild(p);
+    }
     p.replaceChildren(...children);
     p.style.display = "block";
     if (typeof p.showPopover === "function") {
@@ -172,6 +191,11 @@
     return Number(n).toLocaleString("en-GB", { maximumFractionDigits: 2 });
   }
 
+  function priceText(n) {
+    const digits = n >= 10 ? 0 : n >= 1 ? 1 : 2;
+    return Number(n).toLocaleString("en-GB", { maximumFractionDigits: digits });
+  }
+
   function errorPanel(title, detail, message, version) {
     return [
       header([title], ERROR),
@@ -239,24 +263,24 @@
     return el(
       {},
       label("Estimated value"),
-      big("≈ " + amountText(e.value) + " " + e.unit),
+      big("≈ " + priceText(e.value) + " " + e.unit),
       note(
         (e.sampleSize === 1 ? "From " : "Median of ") +
           sample +
           (e.dropped ? ", " + e.dropped + " far cheaper skipped" : "") +
           (e.mode === "converted" ? ", converted by poe.ninja rates" : "")
       ),
-      e.sampleSize > 1 && note("Range: " + amountText(e.low) + " to " + amountText(e.high) + " " + e.unit),
+      e.sampleSize > 1 && note("Range: " + priceText(e.low) + " to " + priceText(e.high) + " " + e.unit),
       note(RELIABILITY[e.reliability] + " · asking prices, not sales")
     );
   }
 
   function listingRows(listings, unit) {
-    const columns = { display: "grid", gridTemplateColumns: "64px 1fr 72px 52px", columnGap: "6px", padding: "2px 10px" };
+    const columns = { display: "grid", gridTemplateColumns: "64px 1fr 88px 52px", columnGap: "6px", padding: "2px 10px" };
     const head = el(
       { ...columns, fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "13px", letterSpacing: "0.04em", color: MUTED, borderBottom: "1px solid " + alpha(GOLD, 0.2) },
       el({ gridColumn: "1 / 3" }, "Price"),
-      el({ textAlign: "right" }, unit ? "In " + unit : ""),
+      el({ textAlign: "right", whiteSpace: "nowrap" }, unit ? "In " + unit : ""),
       el({ textAlign: "right" }, "Listed")
     );
     const rows = listings.map((l, i) =>
@@ -264,7 +288,7 @@
         { ...columns, fontVariantNumeric: "tabular-nums", background: i % 2 ? "transparent" : "rgba(255,240,210,0.035)" },
         el({ textAlign: "right", color: INK, fontWeight: "600" }, amountText(l.amount)),
         el({ color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, l.currency),
-        el({ textAlign: "right", color: MUTED }, unit && l.currency !== unit && Number.isFinite(l.converted) ? "≈ " + amountText(l.converted) : ""),
+        el({ textAlign: "right", color: MUTED }, unit && Number.isFinite(l.converted) ? (l.currency === unit ? "" : "≈ ") + priceText(l.converted) : ""),
         el({ textAlign: "right", color: MUTED }, l.age)
       )
     );
@@ -387,11 +411,116 @@
     if (generation === checks) show(renderResult(response));
   }
 
+  function keyTestName(e) {
+    if (KEY_TEST_CODES.includes(e.code)) return (e.shiftKey ? "Shift+" : "") + e.code;
+    if (e.altKey && /^Digit[1-9]$/.test(e.code)) return "Option+" + e.code.slice(5);
+    return null;
+  }
+
+  function keyTestPanel() {
+    const missing = KEY_TEST_EXPECTED.filter((k) => !keysSeen.has(k));
+    return [
+      header(["Key test"], NEUTRAL),
+      el({ padding: "8px 16px 0", textAlign: "center" }, "Reached the extension: " + [...keysSeen].join(", ")),
+      el({ padding: "4px 16px 0", textAlign: "center", color: MUTED, fontSize: "12px" }, missing.length ? "Not seen yet: " + missing.join(", ") : "All test keys seen."),
+      footer("These keys are kept from the game during the test · Shift+F9 hides"),
+    ];
+  }
+
+  function clickTestPanel() {
+    const button = el(
+      {
+        margin: "10px auto 0",
+        width: "fit-content",
+        padding: "6px 18px",
+        border: "1px solid " + alpha(GOLD, 0.7),
+        borderRadius: "3px",
+        background: alpha(GOLD, 0.14),
+        color: INK,
+        fontWeight: "600",
+        cursor: "pointer",
+        userSelect: "none",
+      },
+      "Click me"
+    );
+    button.dataset.clickTest = "button";
+    clickStatus = el({ padding: "8px 16px 0", textAlign: "center", color: MUTED, fontSize: "12.5px" }, clickStatusText());
+    return [
+      header(["Mouse free"], NEUTRAL),
+      el({ padding: "8px 16px 0", textAlign: "center" }, "The game has let go of the mouse. Click the button below."),
+      button,
+      clickStatus,
+      footer("Option+F9 gives the mouse back to the game"),
+    ];
+  }
+
+  function clickStatusText() {
+    const parts = [panelClicks === 1 ? "1 click reached the panel" : panelClicks + " clicks reached the panel"];
+    if (relockedByPage) parts.push("the page took the mouse back on its own");
+    return parts.join(" · ");
+  }
+
+  function enterClickMode() {
+    clickMode = true;
+    panelClicks = 0;
+    relockedByPage = false;
+    lockedElement = document.pointerLockElement;
+    if (lockedElement) document.exitPointerLock();
+    show(clickTestPanel(), true);
+    panel.style.pointerEvents = "auto";
+  }
+
+  function leaveClickMode() {
+    clickMode = false;
+    panel.style.pointerEvents = "none";
+    const target = lockedElement;
+    lockedElement = null;
+    hide();
+    if (!target || !target.isConnected || document.pointerLockElement) return;
+    Promise.resolve(target.requestPointerLock()).catch(() =>
+      show(errorPanel("Mouse not returned", null, "Click the game once to give it the mouse back."))
+    );
+  }
+
+  function onPanelPointer(e) {
+    if (!clickMode || !panel || !panel.contains(e.target)) return;
+    e.stopImmediatePropagation();
+    if (e.type === "contextmenu" || e.type === "mousedown") e.preventDefault();
+    if (e.type === "click" && e.target.closest("[data-click-test]")) {
+      panelClicks++;
+      clickStatus.textContent = clickStatusText();
+    }
+  }
+  for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"]) {
+    addEventListener(type, onPanelPointer, { capture: true, passive: false });
+  }
+  document.addEventListener("pointerlockchange", () => {
+    if (clickMode && document.pointerLockElement) {
+      relockedByPage = true;
+      if (clickStatus) clickStatus.textContent = clickStatusText();
+    }
+  });
+
   function onKey(e) {
+    const testKey = e.code !== HOTKEY && !clickMode && keyTestName(e);
+    if (testKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === "keydown" && !e.repeat) {
+        keysSeen.add(testKey);
+        show(keyTestPanel());
+      }
+      return;
+    }
     if (e.code !== HOTKEY) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.type !== "keydown" || e.repeat) return;
+    if (e.altKey) {
+      clickMode ? leaveClickMode() : enterClickMode();
+      return;
+    }
+    if (clickMode) leaveClickMode();
     if (e.shiftKey) {
       checks++;
       hide();
@@ -401,9 +530,10 @@
   addEventListener("keyup", onKey, true);
 
   document.addEventListener("fullscreenchange", () => {
-    if (isShown() && panel.matches(":popover-open")) {
-      panel.hidePopover();
-      panel.showPopover();
-    }
+    if (!isShown() || !panel.matches(":popover-open")) return;
+    panel.hidePopover();
+    const host = hostFor();
+    if (panel.parentNode !== host) host.appendChild(panel);
+    panel.showPopover();
   });
 })();

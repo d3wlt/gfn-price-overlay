@@ -84,7 +84,11 @@ async function runCheck(jpegBase64) {
   const estimate = estimatePrice(listings, ratesNow, result.total);
   if (estimate && estimate.mode === "converted") {
     const perUnit = estimate.unit === "divine" ? 1 : ratesNow.exaltedPerDivine;
-    for (const l of listings) l.converted = inDivine(l.amount, l.currency, ratesNow) * perUnit;
+    for (const l of listings) {
+      const divine = inDivine(l.amount, l.currency, ratesNow);
+      l.converted = divine === null ? null : divine * perUnit;
+    }
+    listings.sort((a, b) => (Number.isFinite(a.converted) ? a.converted : Infinity) - (Number.isFinite(b.converted) ? b.converted : Infinity));
   }
   ms.total = now - started;
   return {

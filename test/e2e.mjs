@@ -18,6 +18,10 @@ const page = `<!doctype html><html><head><title>GeForce NOW</title></head>
 <script>
 window.gameKeys = [];
 document.addEventListener("keydown", (e) => window.gameKeys.push(e.code));
+window.gameClicks = 0;
+window.lockErrors = 0;
+document.addEventListener("pointerlockerror", () => window.lockErrors++);
+document.addEventListener("mousedown", () => { window.gameClicks++; document.getElementById("remote-video").requestPointerLock(); });
 const img = new Image();
 img.onload = () => {
   const c = document.createElement("canvas"); c.width = 2560; c.height = 1440;
@@ -172,6 +176,37 @@ try {
   await sleep(300);
   const hidden = await evaluate("document.querySelector('[popover]').style.display");
   check("Shift+F9 hides the panel", "none", hidden === "none", hidden);
+
+  const f7 = { key: "F7", code: "F7", windowsVirtualKeyCode: 118, nativeVirtualKeyCode: 118 };
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...f7 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...f7 }, s);
+  await sleep(300);
+  const keyTest = await evaluate("document.querySelector('[popover]').style.display + ' ' + document.querySelector('[popover]').textContent");
+  check("F7 shows the key test", "block Key test ... F7", /^block Key test.*: F7/.test(keyTest), keyTest.slice(0, 90));
+  const f7Keys = await evaluate("window.gameKeys.join(',')");
+  check("the game does not see F7 during the key test", "no F7", !f7Keys.includes("F7"), f7Keys || "(none)");
+
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, modifiers: 1 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers: 1 }, s);
+  await sleep(500);
+  const freed = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), document.querySelector('[popover]').style.pointerEvents, document.querySelector('[popover]').textContent.slice(0, 10)].join(' | ')");
+  check("Option+F9 frees the mouse and makes the panel clickable", "null | auto | Mouse free", freed === "null | auto | Mouse free", freed);
+
+  const box = await evaluate("(() => { const r = document.querySelector('[data-click-test]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 }, s);
+  }
+  await sleep(300);
+  const clicked = await evaluate("document.querySelector('[popover]').textContent.includes('1 click reached the panel') + ' | game clicks ' + window.gameClicks + ' | lock ' + String(document.pointerLockElement && document.pointerLockElement.id)");
+  check("a click on the panel reaches it and not the game", "true | game clicks 0 | lock null", clicked === "true | game clicks 0 | lock null", clicked);
+
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, modifiers: 1 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers: 1 }, s);
+  await sleep(500);
+  const back = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), document.querySelector('[popover]').style.pointerEvents, document.querySelector('[popover]').style.display].join(' | ')");
+  check("Option+F9 again gives the mouse back to the game", "remote-video | none | none", back === "remote-video | none | none", back);
+  const finalKeys = await evaluate("window.gameKeys.join(',')");
+  check("game never saw any F9", "no F9", !finalKeys.includes("F9"), finalKeys || "(none)");
   ws.close();
 } finally {
   chrome.kill();
