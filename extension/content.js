@@ -450,7 +450,7 @@
       el({ padding: "8px 16px 0", textAlign: "center" }, "The game has let go of the mouse. Click the button below."),
       button,
       clickStatus,
-      footer("Option+F9 gives the mouse back to the game"),
+      footer("Option+0 or Option+F9 gives the mouse back to the game"),
     ];
   }
 
@@ -502,6 +502,13 @@
   });
 
   function onKey(e) {
+    if (e.code === HOTKEY && e.type === "keydown" && !e.repeat) keysSeen.add((e.altKey ? "Option+" : "") + (e.shiftKey ? "Shift+" : "") + "F9");
+    if (e.altKey && e.code === "Digit0") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === "keydown" && !e.repeat) clickMode ? leaveClickMode() : enterClickMode();
+      return;
+    }
     const testKey = e.code !== HOTKEY && !clickMode && keyTestName(e);
     if (testKey) {
       e.preventDefault();

@@ -182,15 +182,16 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...f7 }, s);
   await sleep(300);
   const keyTest = await evaluate("document.querySelector('[popover]').style.display + ' ' + document.querySelector('[popover]').textContent");
-  check("F7 shows the key test", "block Key test ... F7", /^block Key test.*: F7/.test(keyTest), keyTest.slice(0, 90));
+  check("F7 shows the key test", "block Key test ... F7", /^block Key testReached the extension:[^N]* F7(,|Not|$)/.test(keyTest), keyTest.slice(0, 90));
   const f7Keys = await evaluate("window.gameKeys.join(',')");
   check("the game does not see F7 during the key test", "no F7", !f7Keys.includes("F7"), f7Keys || "(none)");
 
-  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, modifiers: 1 }, s);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers: 1 }, s);
+  const zero = { key: "0", code: "Digit0", windowsVirtualKeyCode: 48, nativeVirtualKeyCode: 48, modifiers: 1 };
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...zero }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...zero }, s);
   await sleep(500);
   const freed = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), document.querySelector('[popover]').style.pointerEvents, document.querySelector('[popover]').textContent.slice(0, 10)].join(' | ')");
-  check("Option+F9 frees the mouse and makes the panel clickable", "null | auto | Mouse free", freed === "null | auto | Mouse free", freed);
+  check("Option+0 frees the mouse and makes the panel clickable", "null | auto | Mouse free", freed === "null | auto | Mouse free", freed);
 
   const box = await evaluate("(() => { const r = document.querySelector('[data-click-test]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
