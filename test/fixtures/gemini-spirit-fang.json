@@ -1,0 +1,35 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{\n  \"found\": true,\n  \"rarity\": \"rare\",\n  \"name\": \"Spirit Fang\",\n  \"base_type\": \"Holy Longsword\",\n  \"category\": \"weapon.twosword\",\n  \"item_level\": 0,\n  \"corrupted\": false,\n  \"sections\": [\n    [\n      \"Two Hand Sword\",\n      \"Quality: +20%\",\n      \"Physical Damage: 360-595\",\n      \"Fire Damage: 63-90\",\n      \"Critical Hit Chance: 5.00%\",\n      \"Attacks per Second: 1.54\"\n    ],\n    [\n      \"Requires: Level 75, 131 STR, 92 DEX\"\n    ],\n    [\n      \"36% increased Physical Damage\"\n    ],\n    [\n      \"Purifies on Killing Blow\"\n    ],\n    [\n      \"23% increased Attack Speed\",\n      \"Gain 15 Mana per Enemy Killed\",\n      \"161% increased Physical Damage\",\n      \"Adds 63 to 90 Fire Damage\",\n      \"+4 to Level of All Melee Skills\",\n      \"Adds 22 to 36 Physical Damage\"\n    ]\n  ]\n}",
+      "thoughtSignature": "EqQBCqEBAVjVB3uqt4ENXJx6BvKXlA9jqzFp13ZTviGDBm+CA6pGk5YLei/8c9F/dA9thH3UgzJEAF38utUz34fTrBm07mz06ajwQdhBI18rorxtiZGJof+dChO7HTx4t+MPOoEyUq7PysQvmdI/HR+yGfSfa7RYL3TBCZiUXid8jJc8yQjgaFG509Avf9N2gB/ZxJnuWMx8ZEnwzPizm5kgAtFMMx0="
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 1689,
+  "candidatesTokenCount": 293,
+  "totalTokenCount": 1982,
+  "promptTokensDetails": [
+   {
+    "modality": "IMAGE",
+    "tokenCount": 1100
+   },
+   {
+    "modality": "TEXT",
+    "tokenCount": 589
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-3.5-flash-lite",
+ "responseId": "wWkla-iaJZmUvdIP6fnU0AI"
+}

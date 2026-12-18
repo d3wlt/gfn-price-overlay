@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GFN Price Overlay settings</title>
+<style>
+  body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; max-width: 520px; margin: 40px auto; padding: 0 16px; color: #222; }
+  label { display: block; margin-top: 16px; font-weight: 600; }
+  input, select { width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit; margin-top: 4px; }
+  .hint { color: #666; font-size: 13px; font-weight: normal; }
+  button { margin-top: 20px; padding: 6px 16px; font: inherit; }
+  #status { margin-left: 10px; color: #2a7a2a; }
+</style>
+</head>
+<body>
+<h1>GFN Price Overlay</h1>
+<p class="hint">In Path of Exile 2 on play.geforcenow.com, hover an item so its tooltip shows and press F9. Shift+F9 hides the panel.</p>
+<label for="key">Gemini API key <span class="hint">(stored only in this browser profile)</span></label>
+<input id="key" type="password" autocomplete="off" spellcheck="false">
+<label for="league">League</label>
+<select id="league"></select>
+<label for="model">Gemini model</label>
+<input id="model" type="text" spellcheck="false">
+<button id="save" type="button">Save</button><span id="status" role="status"></span>
+<script type="module" src="options.js"></script>
+</body>
+</html>
