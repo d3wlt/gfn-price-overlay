@@ -151,8 +151,13 @@ async function openTrade(checkId, edits, tab) {
   const { ctx, league, status } = await tradeContext(settings, {});
   const { body } = buildQuery(lastItem.item, { ...ctx, status }, cleanEdits(edits));
   const url = TRADE_SEARCH_PAGE + encodeURIComponent(league) + "?q=" + encodeURIComponent(JSON.stringify(body));
+  const other = (await chrome.windows.getAll({ windowTypes: ["normal"] })).find((w) => w.id !== tab.windowId && w.state !== "minimized" && w.incognito === tab.incognito);
+  if (other) {
+    await chrome.tabs.create({ url, active: true, windowId: other.id });
+    return { url, place: "window" };
+  }
   await chrome.tabs.create({ url, active: false, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
-  return { url };
+  return { url, place: "tab" };
 }
 const HANDLERS = {
   "price-check": (message) => runCheck(message.jpegBase64),

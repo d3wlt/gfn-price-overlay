@@ -114,7 +114,7 @@ try {
     keyStored ? "true" : saved.exceptionDetails ? String(saved.exceptionDetails.exception && saved.exceptionDetails.exception.description).slice(0, 160) : String(saved.result && saved.result.value)
   );
 
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const { targetId } = await send("Target.createTarget", { url: "about:blank", newWindow: true });
   const { sessionId: s } = await send("Target.attachToTarget", { targetId, flatten: true });
   listeners.push((msg) => {
     if (msg.method === "Fetch.requestPaused" && msg.sessionId === s) {
@@ -249,6 +249,8 @@ try {
     const q = JSON.parse(new URL(url).searchParams.get("q"));
     return q.query.stats.reduce((n, g) => n + g.filters.length, 0);
   };
+  const inTab = async (session, expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, session)).result.value;
+  const optionsActiveBefore = await inTab(sw, "chrome.tabs.getCurrent().then((t) => t.active)");
   await clickAt("[data-mod-toggle='" + lastToggle + "']");
   await sleep(200);
   await clickAt("[data-action='trade']");
@@ -266,10 +268,16 @@ try {
     ? [firstUrl.includes('"min":1') || firstUrl.includes('"max":1') || decodeURIComponent(firstUrl).includes('"min":1') || decodeURIComponent(firstUrl).includes('"max":1'), filterCount(newest.url) > filterCount(firstUrl)].join(" | ")
     : "tabs " + firstTabs.length + " then " + tabs.length;
   check("Open in trade opens one tab per click burst with the on-screen filters (typed bound, mod off then on)", "true | true", opened === "true | true", opened);
-  const stayed = await evaluate("[String(document.fullscreenElement && document.fullscreenElement.id), document.visibilityState, document.querySelectorAll('[data-mod-bound]').length > 0, " + popover + ".textContent.includes('Opened in a new tab'), window.gameClicks].join(' | ')");
-  check("the trade tab opens behind the game, which stays fullscreen in edit mode", "fullscreen-container | visible | true | true | 0", stayed === "fullscreen-container | visible | true | true | 0", stayed);
+  const windowOf = async (id) => (await send("Browser.getWindowForTarget", { targetId: id })).windowId;
+  const gameWindow = await windowOf(targetId);
+  const otherWindow = await windowOf(optionsTarget);
+  const optionsActiveAfter = await inTab(sw, "chrome.tabs.getCurrent().then((t) => t.active)");
+  const placed = newest ? [otherWindow !== gameWindow, (await windowOf(newest.targetId)) === otherWindow, optionsActiveBefore === true && optionsActiveAfter === false].join(" | ") : "no tab";
+  const stayed = await evaluate("[String(document.fullscreenElement && document.fullscreenElement.id), document.visibilityState, document.hasFocus(), document.querySelectorAll('[data-mod-bound]').length > 0, " + popover + ".textContent.includes('Opened in your other browser window'), window.gameClicks].join(' | ')");
+  check("with a second window open the trade tab goes there as the selected tab and the game stays fullscreen, visible and focused in edit mode", "true | true | true | fullscreen-container | visible | true | true | true | 0", placed + " | " + stayed === "true | true | true | fullscreen-container | visible | true | true | true | 0", placed + " | " + stayed);
   console.log("trade link: " + decodeURIComponent(firstUrl).slice(0, 400));
   for (const t of tabs) await send("Target.closeTarget", { targetId: t.targetId });
+  await sleep(1000);
 
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
@@ -310,6 +318,32 @@ try {
   await sleep(300);
   const shiftF9 = await evaluate("window.gameKeys.join(',') || 'none'");
   check("the old hide combination goes back to the game", "F9", shiftF9 === "F9", shiftF9);
+
+  await send("Browser.setWindowBounds", { windowId: otherWindow, bounds: { windowState: "minimized" } });
+  await sleep(1000);
+  await keyPress(key, 1);
+  await sleep(500);
+  await clickAt("[data-action='trade']");
+  await sleep(1500);
+  const minTabs = await tradeTabs();
+  const minPlaced = minTabs.length === 1 ? String((await windowOf(minTabs[0].targetId)) === gameWindow) : "tabs " + minTabs.length;
+  const minStayed = await evaluate("[document.visibilityState, " + popover + ".textContent.includes('Opened in a new tab next to the game')].join(' | ')");
+  check("a minimized second window is skipped and the trade tab opens behind the game", "true | visible | true", minPlaced + " | " + minStayed === "true | visible | true", minPlaced + " | " + minStayed);
+  for (const t of minTabs) await send("Target.closeTarget", { targetId: t.targetId });
+
+  const pages = (await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page");
+  for (const t of pages) if ((await windowOf(t.targetId)) !== gameWindow) await send("Target.closeTarget", { targetId: t.targetId });
+  const { targetId: neighbor } = await send("Target.createTarget", { url: optionsUrl, background: true });
+  const { sessionId: ns } = await send("Target.attachToTarget", { targetId: neighbor, flatten: true });
+  await sleep(1000);
+  await clickAt("[data-action='trade']");
+  await sleep(1500);
+  const sameTabs = await tradeTabs();
+  const sameWindow = sameTabs.length === 1 ? String((await windowOf(sameTabs[0].targetId)) === gameWindow) : "tabs " + sameTabs.length;
+  const order = await inTab(ns, "chrome.tabs.getCurrent().then((me) => chrome.tabs.query({ windowId: me.windowId }).then((ts) => { ts.sort((a, b) => a.index - b.index); return [ts.length, ts[2] && ts[2].id === me.id, !!ts[1] && !ts[1].active && ts[1].openerTabId === ts[0].id, ts[0].active].join(' | '); }))");
+  const sameStayed = await evaluate("[String(document.fullscreenElement && document.fullscreenElement.id), document.visibilityState, document.hasFocus(), " + popover + ".textContent.includes('Opened in a new tab next to the game')].join(' | ')");
+  const sameResult = [sameWindow, order, sameStayed].join(" | ");
+  check("with one window the trade tab opens right after the game as a background tab, and the game stays fullscreen, visible and focused", "true | 3 | true | true | true | fullscreen-container | visible | true | true", sameResult === "true | 3 | true | true | true | fullscreen-container | visible | true | true", sameResult);
   ws.close();
 } finally {
   chrome.kill();

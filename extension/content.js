@@ -603,7 +603,7 @@
       return;
     }
     editStatus.style.color = MUTED;
-    editStatus.textContent = "Opened in a new tab next to the game.";
+    editStatus.textContent = response.result.place === "window" ? "Opened in your other browser window." : "Opened in a new tab next to the game.";
   }
   async function searchAgain() {
     if (searching || !(lastResponse.result.mods || []).some((m) => m.matched)) return;
