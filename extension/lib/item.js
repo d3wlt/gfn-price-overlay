@@ -127,8 +127,36 @@ function filterWith(id, kind, bound) {
   return bound === null ? { id } : { id, value: { [kind]: bound } };
 }
 
+const ELEMENTS = new Set(["fire", "cold", "lightning"]);
+const TOTAL_ELEMENTAL = "pseudo.pseudo_total_elemental_resistance";
+
+function elementalWeight(text) {
+  const t = String(text).toLowerCase().replace(/^[+-]?#%\s*/, "");
+  if (t === "to all elemental resistances") return 3;
+  const m = t.match(/^to (\w+)(?: and (\w+))? resistances?$/);
+  return m ? [m[1], m[2]].filter((e) => ELEMENTS.has(e)).length : 0;
+}
+
+function withElementalTotal(mods, matches, edits) {
+  const weights = matches.map((m) => (m.id ? elementalWeight(m.text) : 0));
+  if (weights.filter((w) => w > 0).length < 2) return mods;
+  const total = matches.reduce((sum, m, i) => sum + weights[i] * (m.value || 0), 0);
+  if (total <= 0) return mods;
+  const edit = edits && edits[mods.length];
+  if (!edits) weights.forEach((w, i) => w > 0 && (mods[i].used = false));
+  mods.push({
+    line: "+" + total + "% total Elemental Resistance",
+    matched: true,
+    used: edit ? edit.on : true,
+    ids: [TOTAL_ELEMENTAL],
+    kind: "min",
+    bound: edit ? edit.bound : minFor(total),
+  });
+  return mods;
+}
+
 function modsOf(explicit, edits) {
-  return explicit.matches.map((m, i) => {
+  const mods = explicit.matches.map((m, i) => {
     if (!m.id) return { line: m.line, matched: false, used: false };
     const { kind, bound } = defaultBound(m.id, m.value);
     const edit = edits && edits[i];
@@ -141,6 +169,7 @@ function modsOf(explicit, edits) {
       bound: edit ? edit.bound : bound,
     };
   });
+  return withElementalTotal(mods, explicit.matches, edits);
 }
 
 function prefersLocal(item, ctx) {

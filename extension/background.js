@@ -5,6 +5,7 @@ import { loadRates, estimatePrice, inDivine } from "./lib/price.js";
 
 const VERSION = chrome.runtime.getManifest().version;
 const LISTINGS_SHOWN = 10;
+const TRADE_SEARCH_PAGE = "https://www.pathofexile.com/trade2/search/poe2/";
 const STATUS_LABELS = { securable: "instant buyout", available: "instant buyout or online", any: "any status" };
 const budget = createBudget(chrome.storage.session);
 let derived = null;
@@ -126,13 +127,17 @@ function cleanEdits(edits) {
   }));
 }
 
-async function runEdited(checkId, edits) {
-  const started = Date.now();
-  const ms = {};
+async function lastItemFor(checkId) {
   const { lastItem } = await chrome.storage.session.get("lastItem");
   if (!lastItem || lastItem.checkId !== checkId) {
     throw new StageError("edit", "This is no longer the last item read. Price-check it again, then edit.");
   }
+  return lastItem;
+}
+async function runEdited(checkId, edits) {
+  const started = Date.now();
+  const ms = {};
+  const lastItem = await lastItemFor(checkId);
   const settings = await prepare();
   const { ctx, league, status } = await tradeContext(settings, ms);
   const rates = loadRates({ league, storage: chrome.storage.local });
@@ -140,15 +145,25 @@ async function runEdited(checkId, edits) {
   return { ...result, checkId };
 }
 
+async function openTrade(checkId, edits, tab) {
+  const lastItem = await lastItemFor(checkId);
+  const settings = await chrome.storage.local.get(["league", "status"]);
+  const { ctx, league, status } = await tradeContext(settings, {});
+  const { body } = buildQuery(lastItem.item, { ...ctx, status }, cleanEdits(edits));
+  const url = TRADE_SEARCH_PAGE + encodeURIComponent(league) + "?q=" + encodeURIComponent(JSON.stringify(body));
+  await chrome.tabs.create({ url, active: false, windowId: tab.windowId, index: tab.index + 1, openerTabId: tab.id });
+  return { url };
+}
 const HANDLERS = {
   "price-check": (message) => runCheck(message.jpegBase64),
   "search-again": (message) => runEdited(message.checkId, message.edits),
+  "open-trade": (message, sender) => openTrade(message.checkId, message.edits, sender.tab),
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = message && sender.tab && Object.hasOwn(HANDLERS, message.type) && HANDLERS[message.type];
   if (!handler) return false;
-  handler(message)
+  handler(message, sender)
     .then((result) => sendResponse({ ok: true, version: VERSION, result }))
     .catch((err) =>
       sendResponse({

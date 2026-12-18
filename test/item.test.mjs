@@ -242,3 +242,41 @@ test("turning every mod off searches the category without stat filters", () => {
   assert.equal(body.query.filters.type_filters.filters.category.option, "accessory.ring");
   assert.ok(used.includes("no mods, base type only"));
 });
+
+test("two or more elemental resistances search the trade site's total instead, all-elemental counting three times", () => {
+  const lines = ["+85 to maximum Life", "+30% to Fire Resistance", "+20% to Cold Resistance", "+10% to all Elemental Resistances", "+15% to Chaos Resistance"];
+  const { body, mods, used } = buildQuery(rare("accessory.ring", lines), ctx);
+  assert.deepEqual(mods.map((m) => m.used), [true, false, false, false, true, true]);
+  assert.deepEqual(mods[5], { line: "+80% total Elemental Resistance", matched: true, used: true, ids: ["pseudo.pseudo_total_elemental_resistance"], kind: "min", bound: 68 });
+  assert.deepEqual(body.query.stats[0].filters, [
+    { id: "explicit.stat_3299347043", value: { min: 72 } },
+    { id: "explicit.stat_2923486259", value: { min: 12 } },
+    { id: "pseudo.pseudo_total_elemental_resistance", value: { min: 68 } },
+  ]);
+  assert.ok(used.includes("2 of 3 mods at 85%+ of yours"));
+});
+
+test("a single elemental resistance stays a normal mod with no total row", () => {
+  const { mods } = buildQuery(rare("accessory.ring", ["+85 to maximum Life", "+30% to Fire Resistance"]), ctx);
+  assert.equal(mods.length, 2);
+  assert.deepEqual(mods.map((m) => m.used), [true, true]);
+});
+
+test("in edit mode the total can be turned off and the single resistances searched instead", () => {
+  const lines = ["+30% to Fire Resistance", "+20% to Fire and Cold Resistances"];
+  const { mods: defaults } = buildQuery(rare("accessory.ring", lines), ctx);
+  assert.equal(defaults[2].line, "+70% total Elemental Resistance");
+  const edits = [{ on: true, bound: 25 }, { on: true, bound: null }, { on: false, bound: 59 }];
+  const { body, used } = buildQuery(rare("accessory.ring", lines), ctx, edits);
+  assert.deepEqual(body.query.stats[0], {
+    type: "and",
+    filters: [{ id: "explicit.stat_3372524247", value: { min: 25 } }, { id: "explicit.stat_2915988346" }],
+  });
+  assert.ok(used.includes("2 mods you picked, all required"));
+});
+
+test("negative elemental resistances that sum to zero or less get no total row", () => {
+  const { mods } = buildQuery(rare("accessory.ring", ["+85 to maximum Life", "-20% to Fire Resistance", "-10% to Cold Resistance"]), ctx);
+  assert.equal(mods.length, 3);
+  assert.deepEqual(mods.map((m) => m.used), [true, true, true]);
+});

@@ -26,6 +26,13 @@ const rates = parseRates(fixture("ninja-currency.json"));
 const spiritFang = parseGeminiPayload(fixture("gemini-spirit-fang.json"));
 const rareQuery = buildQuery(spiritFang, ctx);
 const rareMods = rareQuery.mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound }));
+const ringQuery = buildQuery({
+  rarity: "rare",
+  name: "Woe Loop",
+  base_type: "Ruby Ring",
+  category: "accessory.ring",
+  sections: [["+85 to maximum Life", "+30% to Fire Resistance", "+20% to Cold Resistance", "+10% to all Elemental Resistances", "+15% to Chaos Resistance"]],
+}, ctx);
 const uniqueQuery = buildQuery({ rarity: "unique", name: "Agnar", base_type: "Vampiric Longsword", sections: [] }, ctx);
 
 const stressMods = [
@@ -46,7 +53,7 @@ const ok = (result) => {
   const total = result.ms;
   const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.4.0", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.5.0", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({
@@ -127,7 +134,23 @@ const cases = {
     tokens: 1405,
     ms: 3900,
   }),
+  ring: ok({
+    item: { name: "Woe Loop", base: "Ruby Ring", rarity: "rare", corrupted: false },
+    league: "Conquerors of Wraeclast",
+    used: ringQuery.used,
+    total: 41,
+    listings: [
+      { amount: 12, currency: "exalted", age: "9m" },
+      { amount: 15, currency: "exalted", age: "1h" },
+      { amount: 18, currency: "exalted", age: "3h" },
+      { amount: 20, currency: "exalted", age: "1d" },
+    ],
+    mods: ringQuery.mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound })),
+    tokens: 1620,
+    ms: 4100,
+  }),
   edit: "stress",
+  editring: "ring",
   editrare: "rare",
   editunique: "unique",
   errorlong: {

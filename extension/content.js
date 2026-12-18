@@ -16,6 +16,7 @@
   let edits = null;
   let lockedElement = null;
   let searching = false;
+  let opening = false;
   let editStatus = null;
 
   if (chrome.storage) {
@@ -407,6 +408,7 @@
       el(
         { display: "flex", justifyContent: "center", gap: "8px", marginTop: "6px" },
         editable && actionButton("Search again", "search", true),
+        actionButton("Open in trade", "trade", false),
         actionButton("Done", "done", !editable)
       ),
       editStatus
@@ -578,6 +580,31 @@
     editStatus.textContent = "Not a number: " + text;
   }
 
+  async function openInTrade() {
+    if (opening) return;
+    const bad = readBounds();
+    if (bad !== null) return showBad(bad);
+    opening = true;
+    const generation = checks;
+    editStatus.style.color = MUTED;
+    editStatus.textContent = "Opening the trade site...";
+    let response = null;
+    try {
+      response = await chrome.runtime.sendMessage({ type: "open-trade", checkId: lastResponse.result.checkId, edits });
+    } catch (err) {
+      response = { ok: false, stage: "extension", message: String(err && err.message ? err.message : err) };
+    } finally {
+      opening = false;
+    }
+    if (generation !== checks) return;
+    if (!response || !response.ok) {
+      editStatus.style.color = ERROR;
+      editStatus.textContent = "Could not open the trade site" + (response ? " (" + response.stage + "): " + response.message : "");
+      return;
+    }
+    editStatus.style.color = MUTED;
+    editStatus.textContent = "Opened in a new tab next to the game.";
+  }
   async function searchAgain() {
     if (searching || !(lastResponse.result.mods || []).some((m) => m.matched)) return;
     const bad = readBounds();
@@ -639,6 +666,7 @@
       return;
     }
     if (action && action.dataset.action === "search") searchAgain();
+    if (action && action.dataset.action === "trade") openInTrade();
   }
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"]) {
     addEventListener(type, onPanelPointer, { capture: true, passive: false });

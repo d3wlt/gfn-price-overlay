@@ -244,6 +244,33 @@ try {
   const letterKeys = await evaluate("window.gameKeys.join(',') || 'none'");
   check("a letter key in edit mode with no field focused never reaches the game", "none", letterKeys === "none", letterKeys);
 
+  const tradeTabs = async () => (await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page" && t.url.includes("/trade2/search/poe2/"));
+  const filterCount = (url) => {
+    const q = JSON.parse(new URL(url).searchParams.get("q"));
+    return q.query.stats.reduce((n, g) => n + g.filters.length, 0);
+  };
+  await clickAt("[data-mod-toggle='" + lastToggle + "']");
+  await sleep(200);
+  await clickAt("[data-action='trade']");
+  await clickAt("[data-action='trade']");
+  await sleep(1500);
+  const firstTabs = await tradeTabs();
+  await clickAt("[data-mod-toggle='" + lastToggle + "']");
+  await sleep(200);
+  await clickAt("[data-action='trade']");
+  await sleep(1500);
+  const tabs = await tradeTabs();
+  const newest = tabs.find((t) => !firstTabs.some((f) => f.targetId === t.targetId));
+  const firstUrl = firstTabs.length === 1 ? firstTabs[0].url : "";
+  const opened = firstUrl && newest
+    ? [firstUrl.includes('"min":1') || firstUrl.includes('"max":1') || decodeURIComponent(firstUrl).includes('"min":1') || decodeURIComponent(firstUrl).includes('"max":1'), filterCount(newest.url) > filterCount(firstUrl)].join(" | ")
+    : "tabs " + firstTabs.length + " then " + tabs.length;
+  check("Open in trade opens one tab per click burst with the on-screen filters (typed bound, mod off then on)", "true | true", opened === "true | true", opened);
+  const stayed = await evaluate("[String(document.fullscreenElement && document.fullscreenElement.id), document.visibilityState, document.querySelectorAll('[data-mod-bound]').length > 0, " + popover + ".textContent.includes('Opened in a new tab'), window.gameClicks].join(' | ')");
+  check("the trade tab opens behind the game, which stays fullscreen in edit mode", "fullscreen-container | visible | true | true | 0", stayed === "fullscreen-container | visible | true | true | 0", stayed);
+  console.log("trade link: " + decodeURIComponent(firstUrl).slice(0, 400));
+  for (const t of tabs) await send("Target.closeTarget", { targetId: t.targetId });
+
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
   await sleep(100);
