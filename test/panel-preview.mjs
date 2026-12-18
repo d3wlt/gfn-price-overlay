@@ -1,0 +1,186 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap } from "../extension/lib/item.js";
+import { parseGeminiPayload } from "../extension/lib/gemini.js";
+import { categoryMap } from "../extension/lib/trade.js";
+
+const CHROME = process.env.CFT_BIN;
+const outDir = process.argv[2] || "/tmp/gfn-panel-preview";
+const background = process.argv[3] || new URL("./fixtures/spirit-fang-1280.jpg", import.meta.url).pathname;
+const only = process.argv[4];
+const contentJs = pathToFileURL(new URL("../extension/content.js", import.meta.url).pathname).href;
+const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/" + name, import.meta.url)));
+
+const ctx = {
+  stats: buildStatIndex(fixture("stats.json")),
+  types: buildTypeMap(fixture("items.json"), fixture("static.json")),
+  names: buildNameMap(fixture("items.json")),
+  categories: categoryMap(fixture("filters.json")),
+};
+const spiritFang = parseGeminiPayload(fixture("gemini-spirit-fang.json"));
+const rareQuery = buildQuery(spiritFang, ctx);
+const rareMods = rareQuery.explicit.matches.map((m) => ({ line: m.line, used: !!m.id }));
+const uniqueQuery = buildQuery({ rarity: "unique", name: "Agnar", base_type: "Vampiric Longsword", sections: [] }, ctx);
+
+const ok = (result) => ({ ok: true, version: "0.1.0", result });
+const cases = {
+  rare: ok({
+    item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },
+    league: "Conquerors of Wraeclast",
+    used: rareQuery.used,
+    total: 3,
+    listings: [
+      { amount: 8, currency: "divine", age: "4h" },
+      { amount: 200, currency: "divine", age: "5h" },
+      { amount: 388, currency: "divine", age: "42m" },
+    ],
+    mods: rareMods,
+    tokens: 1985,
+    ms: 4700,
+  }),
+  unique: ok({
+    item: { name: "Agnar", base: "Vampiric Longsword", rarity: "unique", corrupted: false },
+    league: "Conquerors of Wraeclast",
+    used: uniqueQuery.used,
+    total: 41,
+    listings: [
+      { amount: 12, currency: "exalted", age: "2h" },
+      { amount: 15, currency: "exalted", age: "1d" },
+      { amount: 15, currency: "exalted", age: "6h" },
+      { amount: 18, currency: "exalted", age: "19m" },
+      { amount: 20, currency: "exalted", age: "3d" },
+      { amount: 22.5, currency: "exalted", age: "8h" },
+      { amount: 25, currency: "exalted", age: "2d" },
+      { amount: 30, currency: "exalted", age: "11h" },
+    ],
+    mods: [],
+    tokens: 1712,
+    ms: 6100,
+  }),
+  mixed: ok({
+    item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },
+    league: "Conquerors of Wraeclast",
+    used: rareQuery.used,
+    total: 1284,
+    listings: [
+      { amount: 1, currency: "divine", age: "35m" },
+      { amount: 160, currency: "exalted", age: "4h" },
+      { amount: 1.5, currency: "divine", age: "1d" },
+      { amount: 40, currency: "chaos", age: "9h" },
+      { amount: 2, currency: "divine", age: "2h" },
+    ],
+    mods: rareMods,
+    tokens: 2004,
+    ms: 8300,
+  }),
+  stress: ok({
+    item: { name: "Dread Ruin", base: "Expert Feathered Robe of the Underground Wilderness", rarity: "rare", corrupted: true },
+    league: "HC Conquerors of Wraeclast",
+    used: ["Body Armour", "5 of 6 mods at 85%+ of yours"],
+    total: 10000,
+    listings: [
+      { amount: 1250, currency: "exalted", age: "3m" },
+      { amount: 1300, currency: "exalted", age: "48m" },
+      { amount: 1450.5, currency: "exalted", age: "2h" },
+      { amount: 1500, currency: "exalted", age: "4h" },
+      { amount: 1999, currency: "exalted", age: "23h" },
+      { amount: 2000, currency: "exalted", age: "2d" },
+      { amount: 2100, currency: "exalted", age: "6d" },
+      { amount: 2400, currency: "exalted", age: "12d" },
+    ],
+    mods: [
+      { line: "+128 to maximum Energy Shield", used: true },
+      { line: "112% increased Evasion Rating and Energy Shield", used: true },
+      { line: "+41% to Cold Resistance", used: true },
+      { line: "1% increased Spirit Reservation Efficiency of Buff Skills per 100 Maximum Life", used: false },
+      { line: "+38% to Lightning Resistance", used: true },
+      { line: "18% increased Stun Threshold while you have at least 200 Strength", used: true },
+    ],
+    tokens: 2311,
+    ms: 14800,
+  }),
+  empty: ok({
+    item: { name: "Divine Orb", base: "Divine Orb", rarity: "currency", corrupted: false },
+    league: "Standard",
+    used: ["Divine Orb"],
+    total: 0,
+    listings: [],
+    mods: [],
+    tokens: 1405,
+    ms: 3900,
+  }),
+  errorlong: {
+    ok: false,
+    version: "0.1.0",
+    stage: "gemini",
+    status: 400,
+    message: "API key not valid. Please pass a valid API key. https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?reason=API_KEY_INVALID&domain=googleapis.com&metadata=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  },
+  error: { ok: false, version: "0.1.0", stage: "trade", status: 429, message: "trade API limit, wait 58 s" },
+  reading: null,
+};
+
+const page = (name) => `<!doctype html><html><head><meta charset="utf-8"><title>panel ${name}</title></head>
+<body style="margin:0;background:#000;overflow:hidden">
+<img src="${pathToFileURL(background).href}" style="position:fixed;inset:0;width:100vw;height:100vh;object-fit:contain">
+<video id="v" autoplay muted playsinline style="position:fixed;right:0;bottom:0;width:4px;height:4px;opacity:0"></video>
+<pre id="metrics" style="position:fixed;right:8px;bottom:4px;margin:0;color:#7f7;font:12px monospace"></pre>
+<script>
+const response = ${JSON.stringify(cases[name]).replace(/</g, "\\u003c")};
+Object.defineProperty(window, "chrome", {
+  configurable: true,
+  value: { runtime: { getManifest: () => ({ version: "0.1.0" }), sendMessage: () => response === null ? new Promise(() => {}) : Promise.resolve(response) } },
+});
+const c = document.createElement("canvas");
+c.width = 64; c.height = 36;
+const g = c.getContext("2d");
+setInterval(() => { g.fillStyle = "#334"; g.fillRect(0, 0, 64, 36); }, 33);
+document.getElementById("v").srcObject = c.captureStream(30);
+function fire() {
+  const v = document.getElementById("v");
+  if (!v.videoWidth) return requestAnimationFrame(fire);
+  dispatchEvent(new KeyboardEvent("keydown", { code: "F9", key: "F9", bubbles: true }));
+  setTimeout(() => {
+    const p = document.querySelector("[popover]");
+    const m = p ? { open: p.matches(":popover-open"), width: p.offsetWidth, height: p.offsetHeight, clipped: p.scrollHeight > p.clientHeight, clippedX: [p, ...p.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth + 1), e2eReading: p.textContent.startsWith("Reading item"), e2eResult: /Spirit Fang/.test(p.textContent) && /\\d listed|No listings found/.test(p.textContent) && !/Price check failed/.test(p.textContent), animations: document.getAnimations().map((a) => a.playState), text: p.textContent.slice(0, 60) } : { panel: "missing" };
+    document.getElementById("metrics").textContent = JSON.stringify(m);
+    console.info("preview metrics " + JSON.stringify(m));
+  }, 300);
+}
+fire();
+</script>
+<script src="${contentJs}"></script>
+</body></html>`;
+
+mkdirSync(outDir, { recursive: true });
+for (const name of Object.keys(cases)) {
+  if (only && name !== only) continue;
+  const html = join(outDir, name + ".html");
+  writeFileSync(html, page(name));
+  let lines = [];
+  let metrics = null;
+  for (let attempt = 0; attempt < 3 && !metrics; attempt++) {
+    const shot = spawnSync(
+      CHROME,
+      [
+        "--headless",
+        "--hide-scrollbars",
+        "--window-size=2048,1152",
+        "--force-device-scale-factor=" + (process.env.DPR || 1),
+        "--virtual-time-budget=8000",
+        "--allow-file-access-from-files",
+        "--enable-logging=stderr",
+        "--v=0",
+        "--screenshot=" + join(outDir, name + ".png"),
+        pathToFileURL(html).href,
+      ],
+      { encoding: "utf8" }
+    );
+    lines = shot.stderr.split("\n").filter((l) => /CONSOLE|Uncaught/.test(l));
+    metrics = lines.find((l) => l.includes("preview metrics"));
+  }
+  console.log(name + ": " + join(outDir, name + ".png") + " " + (metrics ? metrics.replace(/^.*preview metrics /, "").replace(/", source:.*$/, "") : "NO PANEL"));
+  for (const l of lines) if (!l.includes("preview metrics")) console.log("  console: " + l.slice(0, 200));
+}

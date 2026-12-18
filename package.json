@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "e2e": "node test/e2e.mjs test/fixtures/spirit-fang-1280.jpg /tmp/gfn-e2e-shot.png"
+    "e2e": "node test/e2e.mjs test/fixtures/spirit-fang-1280.jpg /tmp/gfn-e2e-shot.png",
+    "preview": "node test/panel-preview.mjs /tmp/gfn-panel-preview"
   }
 }

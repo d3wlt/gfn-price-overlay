@@ -151,7 +151,12 @@ try {
     text = await evaluate("(document.querySelector('[popover]') || {}).textContent || ''");
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  check("panel shows a result, not an error", "Spirit Fang ... listed, cheapest", /Spirit Fang/.test(text) && /listed, cheapest|No listings found/.test(text), text.slice(0, 300) + " (" + seconds + " s)");
+  check(
+    "panel shows a result, not an error",
+    "Spirit Fang ... N listed",
+    /Spirit Fang/.test(text) && /\d listed|No listings found/.test(text) && !/Price check failed/.test(text),
+    text.slice(0, 300) + " (" + seconds + " s)"
+  );
   const open = await evaluate("document.querySelector('[popover]').matches(':popover-open')");
   check("panel is in the top layer", "true", open === true, String(open));
   const stillFs = await evaluate("document.fullscreenElement && document.fullscreenElement.id");

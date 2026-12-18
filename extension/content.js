@@ -31,6 +31,38 @@
     return canvas.toDataURL("image/jpeg", JPEG_QUALITY).split(",")[1];
   }
 
+  const SERIF = '"Iowan Old Style", Palatino, "Palatino Linotype", "Book Antiqua", Georgia, serif';
+  const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  const INK = "#e8dfcb";
+  const MUTED = "#a99f8b";
+  const FAINT = "#8a8171";
+  const GOLD = "#c4a470";
+  const MOD = "#a9adff";
+  const ERROR = "#ff8f7d";
+  const RARITY = {
+    unique: "#d4894a",
+    rare: "#f3e37c",
+    magic: "#9da2ff",
+    currency: "#cfc19e",
+    gem: "#52c6bb",
+  };
+  const NEUTRAL = "#ddd6c8";
+
+  function alpha(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return "rgba(" + (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+  }
+
+  function el(style, ...children) {
+    const node = document.createElement("div");
+    Object.assign(node.style, style);
+    for (const child of children) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(typeof child === "string" ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
   function ensurePanel() {
     if (panel && panel.isConnected) return panel;
     panel = document.createElement("div");
@@ -42,27 +74,26 @@
       left: "12px",
       margin: "0",
       zIndex: "2147483647",
-      width: "380px",
-      maxHeight: "80vh",
+      boxSizing: "border-box",
+      width: "392px",
+      maxHeight: "calc(100vh - 24px)",
       overflow: "hidden",
-      padding: "10px 12px",
-      border: "1px solid #a38d6d",
+      padding: "0",
+      border: "1px solid " + alpha(GOLD, 0.55),
       borderRadius: "4px",
-      background: "rgba(12,10,8,0.92)",
-      color: "#e8dcc4",
-      font: "13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif",
+      background: "rgba(12,10,8,0.95)",
+      color: INK,
+      font: "13px/1.4 " + SANS,
+      textAlign: "left",
+      letterSpacing: "normal",
+      textTransform: "none",
+      overflowWrap: "anywhere",
+      webkitFontSmoothing: "antialiased",
       pointerEvents: "none",
-      boxShadow: "0 2px 12px rgba(0,0,0,0.6)",
+      boxShadow: "0 0 0 1px rgba(0,0,0,0.7), 0 10px 30px rgba(0,0,0,0.55)",
     });
     (document.body || document.documentElement).appendChild(panel);
     return panel;
-  }
-
-  function line(text, style) {
-    const div = document.createElement("div");
-    div.textContent = text;
-    if (style) Object.assign(div.style, style);
-    return div;
   }
 
   function show(children, sticky) {
@@ -92,51 +123,226 @@
     return panel && panel.style.display !== "none" && panel.isConnected;
   }
 
-  const MUTED = { color: "#9a8f7c", fontSize: "12px" };
-  const TITLE = { fontWeight: "600", fontSize: "14px", color: "#f3e2b3" };
-  const ERROR = { color: "#ff8a7a" };
+  function header(lines, color) {
+    return el(
+      {
+        padding: "8px 14px 7px",
+        textAlign: "center",
+        fontFamily: SERIF,
+        fontVariantCaps: "small-caps",
+        fontWeight: "600",
+        fontSize: "18px",
+        lineHeight: "1.2",
+        letterSpacing: "0.03em",
+        color,
+        textWrap: "balance",
+        background: "linear-gradient(180deg, " + alpha(color, 0.2) + ", " + alpha(color, 0.06) + ")",
+        borderBottom: "1px solid " + alpha(color, 0.45),
+        boxShadow: "inset 0 1px 0 " + alpha(color, 0.18),
+      },
+      ...lines.map((text) => el({}, text))
+    );
+  }
+
+  function rule() {
+    return el({
+      height: "1px",
+      margin: "8px 24px",
+      background: "linear-gradient(90deg, transparent, " + alpha(GOLD, 0.45) + ", transparent)",
+    });
+  }
+
+  function footer(text) {
+    return el(
+      {
+        marginTop: "10px",
+        padding: "6px 12px 7px",
+        borderTop: "1px solid " + alpha(GOLD, 0.18),
+        textAlign: "center",
+        fontSize: "11.5px",
+        color: FAINT,
+        fontVariantNumeric: "tabular-nums",
+      },
+      text
+    );
+  }
+
+  function amountText(n) {
+    return Number(n).toLocaleString("en-GB", { maximumFractionDigits: 2 });
+  }
+
+  function errorPanel(title, detail, message, version) {
+    return [
+      header([title], ERROR),
+      el({ padding: "10px 16px 0", textWrap: "pretty" }, detail && el({ color: MUTED, fontSize: "12px", marginBottom: "4px" }, detail), message),
+      footer((version ? "v" + version + " · " : "") + "Shift+F9 hides"),
+    ];
+  }
+
+  function readingPanel() {
+    const bar = el({
+      position: "absolute",
+      top: "0",
+      left: "0",
+      width: "30%",
+      height: "100%",
+      background: "linear-gradient(90deg, transparent, " + GOLD + ", transparent)",
+    });
+    const track = el(
+      { position: "relative", height: "2px", margin: "0 0 10px", overflow: "hidden", background: alpha(GOLD, 0.15) },
+      bar
+    );
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      bar.animate([{ transform: "translateX(-100%)" }, { transform: "translateX(340%)" }], {
+        duration: 1600,
+        iterations: Infinity,
+        easing: "cubic-bezier(0.45, 0, 0.55, 1)",
+      });
+    }
+    const top = header(["Reading item..."], NEUTRAL);
+    top.style.borderBottom = "0";
+    return [
+      top,
+      track,
+      el({ padding: "0 16px", textAlign: "center", color: MUTED, fontSize: "12.5px" }, "Gemini, then the trade site. Usually 5 to 20 s."),
+      footer("Shift+F9 hides"),
+    ];
+  }
+
+  function modLine(mod) {
+    if (!mod.used) return el({ maxWidth: "100%", padding: "1px 8px", boxSizing: "border-box", color: "#77748a", textWrap: "balance" }, mod.line);
+    const label = document.createElement("span");
+    Object.assign(label.style, {
+      padding: "1px 8px",
+      borderRadius: "2px",
+      color: MOD,
+      background: alpha(MOD, 0.12),
+      boxShadow: "inset 0 0 0 1px " + alpha(MOD, 0.32),
+      boxDecorationBreak: "clone",
+      webkitBoxDecorationBreak: "clone",
+    });
+    label.textContent = mod.line;
+    return el({ maxWidth: "100%", lineHeight: "1.5", textWrap: "balance" }, label);
+  }
+
+  function estimate(listings) {
+    const currency = listings[0].currency;
+    if (listings.some((l) => l.currency !== currency)) {
+      const cheapest = listings[0];
+      return el(
+        {},
+        el({ fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14px", letterSpacing: "0.04em", color: MUTED }, "Cheapest live listing"),
+        el({ fontSize: "21px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, amountText(cheapest.amount) + " " + cheapest.currency),
+        el({ fontSize: "12px", color: MUTED }, "Listings use different currencies, so no median")
+      );
+    }
+    const sample = listings.slice(0, 5).map((l) => Number(l.amount)).sort((a, b) => a - b);
+    const mid = Math.floor(sample.length / 2);
+    const median = sample.length % 2 ? sample[mid] : (sample[mid - 1] + sample[mid]) / 2;
+    const count = sample.length === 1 ? "the cheapest live listing" : "the " + sample.length + " cheapest live listings";
+    return el(
+      {},
+      el({ fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14px", letterSpacing: "0.04em", color: MUTED }, "Estimated value"),
+      el({ fontSize: "21px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, "≈ " + amountText(median) + " " + currency),
+      el({ fontSize: "12px", color: MUTED }, (sample.length === 1 ? "From " : "Median of ") + count),
+      sample.length > 1 &&
+        el(
+          { fontSize: "12px", color: MUTED, fontVariantNumeric: "tabular-nums" },
+          "Range: " + amountText(sample[0]) + " to " + amountText(sample[sample.length - 1]) + " " + currency
+        )
+    );
+  }
+
+  function listingRows(listings) {
+    const columns = { display: "grid", gridTemplateColumns: "76px 1fr 56px", columnGap: "6px", padding: "2px 10px" };
+    const head = el(
+      { ...columns, fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "13px", letterSpacing: "0.04em", color: MUTED, borderBottom: "1px solid " + alpha(GOLD, 0.2) },
+      el({ gridColumn: "1 / 3" }, "Price"),
+      el({ textAlign: "right" }, "Listed")
+    );
+    const rows = listings.map((l, i) =>
+      el(
+        { ...columns, fontVariantNumeric: "tabular-nums", background: i % 2 ? "transparent" : "rgba(255,240,210,0.035)" },
+        el({ textAlign: "right", color: INK, fontWeight: "600" }, amountText(l.amount)),
+        el({ color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, l.currency),
+        el({ textAlign: "right", color: MUTED }, l.age)
+      )
+    );
+    return [head, ...rows];
+  }
 
   function renderResult(response) {
-    const out = [];
     if (!response) {
-      out.push(line("Price check failed", ERROR));
-      out.push(line("No answer from the extension. Reload the GFN tab after updating it.", MUTED));
-      return out;
+      return errorPanel("Price check failed", null, "No answer from the extension. Reload the GFN tab after updating it.");
     }
     if (!response.ok) {
-      out.push(line("Price check failed at " + response.stage + (response.status ? " (HTTP " + response.status + ")" : ""), ERROR));
-      out.push(line(response.message));
-      out.push(line("v" + response.version, MUTED));
-      return out;
+      return errorPanel(
+        "Price check failed",
+        "Stage: " + response.stage + (response.status ? " · HTTP " + response.status : ""),
+        response.message,
+        response.version
+      );
     }
     const r = response.result;
-    const title = [r.item.name, r.item.base].filter((s, i, a) => s && a.indexOf(s) === i).join(", ");
-    out.push(line(title || "Item", TITLE));
-    out.push(line((r.item.rarity || "") + (r.item.corrupted ? ", corrupted" : "") + " · " + r.league, MUTED));
-    out.push(line("Search: " + r.used.join(", "), { ...MUTED, marginTop: "4px" }));
+    const rarity = String(r.item.rarity || "").toLowerCase();
+    const color = Object.hasOwn(RARITY, rarity) ? RARITY[rarity] : NEUTRAL;
+    const titles = [r.item.name, r.item.base].filter((s, i, a) => s && a.indexOf(s) === i);
+    const out = [header(titles.length ? titles : ["Item"], color)];
+
+    const mods = r.mods || [];
+    const spaced = mods.length > 0 || r.item.corrupted;
+    const body = el(
+      {
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "1px",
+        padding: (spaced ? "10px" : "8px") + " 12px 0",
+        textAlign: "center",
+        fontFamily: SERIF,
+        fontVariantCaps: "small-caps",
+        fontSize: "15px",
+        lineHeight: "1.25",
+      },
+      ...mods.map(modLine),
+      r.item.corrupted && el({ color: "#e0584a", marginTop: mods.length ? "4px" : "0" }, "Corrupted"),
+      el(
+        { marginTop: spaced ? "6px" : "0", fontFamily: SANS, fontVariantCaps: "normal", fontSize: "12px", lineHeight: "1.35", color: FAINT, textWrap: "balance" },
+        r.used.join(", ")
+      )
+    );
+    out.push(body);
+
     if (r.listings.length === 0) {
-      out.push(line("No listings found (" + r.total + " results).", { marginTop: "6px" }));
+      out.push(rule(), el({ textAlign: "center", color: INK }, "No listings found."));
     } else {
-      out.push(line(r.total.toLocaleString("en-GB") + " listed, cheapest:", { marginTop: "6px" }));
-      for (const l of r.listings) {
-        const row = document.createElement("div");
-        row.style.display = "flex";
-        row.style.justifyContent = "space-between";
-        const price = document.createElement("span");
-        price.textContent = l.amount + " " + l.currency;
-        price.style.fontVariantNumeric = "tabular-nums";
-        const age = document.createElement("span");
-        age.textContent = l.age;
-        Object.assign(age.style, MUTED);
-        row.append(price, age);
-        out.push(row);
-      }
+      out.push(
+        el(
+          {
+            margin: "10px 12px 0",
+            padding: "7px 10px 8px",
+            textAlign: "center",
+            lineHeight: "1.3",
+            borderRadius: "2px",
+            background: "rgba(255,240,210,0.045)",
+            boxShadow: "inset 0 0 0 1px " + alpha(GOLD, 0.3),
+          },
+          estimate(r.listings)
+        ),
+        el(
+          { margin: "10px 12px 0" },
+          el({ padding: "0 10px 3px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, r.total.toLocaleString("en-GB") + " listed"),
+          ...listingRows(r.listings)
+        )
+      );
     }
-    if (r.unmatched.length) out.push(line("Not searched: " + r.unmatched.join("; "), { ...MUTED, marginTop: "4px" }));
     out.push(
-      line(
-        (r.ms / 1000).toFixed(1) + " s" + (r.tokens ? " · " + r.tokens + " tokens" : "") + " · v" + response.version + " · Shift+F9 hides",
-        { ...MUTED, marginTop: "6px" }
+      el(
+        { margin: "6px 16px 0", textAlign: "center", fontSize: "11.5px", color: FAINT, textWrap: "balance" },
+        "Results from pathofexile.com/trade · " + r.league
+      ),
+      footer(
+        (r.ms / 1000).toFixed(1) + " s" + (r.tokens ? " · " + r.tokens + " tokens" : "") + " · v" + response.version + " · Shift+F9 hides"
       )
     );
     return out;
@@ -145,19 +351,19 @@
   async function check() {
     const video = findVideo();
     if (!video) {
-      show([line("Price check failed", ERROR), line("No game video found on this page.")]);
+      show(errorPanel("Price check failed", null, "No game video found on this page."));
       return;
     }
     let jpegBase64;
     try {
       jpegBase64 = grabJpegBase64(video);
     } catch (err) {
-      show([line("Price check failed at capture", ERROR), line(String(err && err.name ? err.name : err))]);
+      show(errorPanel("Price check failed", "Stage: capture", String(err && err.name ? err.name : err)));
       return;
     }
     busy = true;
     const generation = ++checks;
-    show([line("Reading item...", TITLE), line("Gemini, then the trade site. Usually 5 to 20 s.", MUTED)], true);
+    show(readingPanel(), true);
     let response = null;
     try {
       response = await chrome.runtime.sendMessage({ type: "price-check", jpegBase64 });

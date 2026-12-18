@@ -66,7 +66,7 @@ async function runCheck(jpegBase64) {
     listings: result.listings
       ? summarizeListings(result.listings, LISTINGS_SHOWN).map((l) => ({ ...l, age: ageText(l.indexed, now) }))
       : [],
-    unmatched: explicit ? explicit.matches.filter((m) => !m.id).map((m) => m.line) : [],
+    mods: explicit ? explicit.matches.map((m) => ({ line: m.line, used: !!m.id })) : [],
     tokens: usage ? (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0) : null,
     ms: now - started,
   };
