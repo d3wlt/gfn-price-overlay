@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "GFN Price Overlay - test",
+  "version": "0.1.0",
+  "description": "Checks overlay, stream frame and hotkey on GeForce NOW. No network calls.",
+  "content_scripts": [
+    {
+      "matches": ["https://play.geforcenow.com/*"],
+      "js": ["spike.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}
