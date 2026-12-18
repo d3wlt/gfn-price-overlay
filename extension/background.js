@@ -49,31 +49,21 @@ async function timed(ms, name, fn) {
   }
 }
 
-async function runCheck(jpegBase64) {
-  const started = Date.now();
-  const ms = {};
+async function prepare() {
   await assertNotBlocked();
   await budget.reserve(["search", "fetch"]);
-  const settings =await chrome.storage.local.get(["geminiKey", "model", "league", "status"]);
-  if (!settings.geminiKey) {
-    throw new StageError("settings", "No Gemini key. Set it in brave://extensions > GFN Price Overlay > Details > Extension options.");
-  }
+  return chrome.storage.local.get(["geminiKey", "model", "league", "status"]);
+}
+
+async function tradeContext(settings, ms) {
   const ctx = await timed(ms, "data", async () => deriveContext(await tradeCall(() => loadTradeData(chrome.storage.local))));
   const league = settings.league && ctx.leagues.includes(settings.league) ? settings.league : defaultLeague(ctx.leagues);
   const status = Object.hasOwn(STATUS_LABELS, settings.status) ? settings.status : "securable";
-  const rates = loadRates({ league, storage: chrome.storage.local });
+  return { ctx, league, status };
+}
 
-  const { item, usage } = await timed(ms, "gemini", () =>
-    readTooltip({
-      apiKey: settings.geminiKey,
-      model: settings.model || DEFAULT_MODEL,
-      jpegBase64,
-      categoryIds: [...ctx.categories.keys()],
-    })
-  );
-  if (!item.found) throw new StageError("gemini", "no item tooltip found in the frame");
-
-  const { body, used, explicit } = buildQuery(item, { ...ctx, status });
+async function search({ item, ctx, league, status, rates, edits, ms, started, tokens }) {
+  const { body, used, mods } = buildQuery(item, { ...ctx, status }, edits);
   const result = await tradeCall(() => searchAndFetch({ league, body, limit: LISTINGS_SHOWN, budget }));
   Object.assign(ms, result.ms);
   const ratesNow = await timed(ms, "rates", () => rates);
@@ -98,15 +88,63 @@ async function runCheck(jpegBase64) {
     total: result.total,
     listings,
     estimate,
-    mods: explicit ? explicit.matches.map((m) => ({ line: m.line, used: !!m.id })) : [],
-    tokens: usage ? (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0) : null,
+    mods: mods.map(({ line, matched, used: on, kind, bound }) => ({ line, matched, used: on, kind, bound })),
+    tokens,
     ms,
   };
 }
 
+async function runCheck(jpegBase64) {
+  const started = Date.now();
+  const ms = {};
+  const settings = await prepare();
+  if (!settings.geminiKey) {
+    throw new StageError("settings", "No Gemini key. Set it in brave://extensions > GFN Price Overlay > Details > Extension options.");
+  }
+  const { ctx, league, status } = await tradeContext(settings, ms);
+  const rates = loadRates({ league, storage: chrome.storage.local });
+  const { item, usage } = await timed(ms, "gemini", () =>
+    readTooltip({
+      apiKey: settings.geminiKey,
+      model: settings.model || DEFAULT_MODEL,
+      jpegBase64,
+      categoryIds: [...ctx.categories.keys()],
+    })
+  );
+  if (!item.found) throw new StageError("gemini", "no item tooltip found in the frame");
+  await chrome.storage.session.set({ lastItem: item });
+  const tokens = usage ? (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0) : null;
+  return search({ item, ctx, league, status, rates, edits: null, ms, started, tokens });
+}
+
+function cleanEdits(edits) {
+  if (!Array.isArray(edits)) return null;
+  return edits.slice(0, 40).map((e) => ({
+    on: !!(e && e.on === true),
+    bound: e && Number.isFinite(e.bound) ? e.bound : null,
+  }));
+}
+
+async function runEdited(edits) {
+  const started = Date.now();
+  const ms = {};
+  const settings = await prepare();
+  const { lastItem } = await chrome.storage.session.get("lastItem");
+  if (!lastItem) throw new StageError("edit", "Price-check an item first, then search again.");
+  const { ctx, league, status } = await tradeContext(settings, ms);
+  const rates = loadRates({ league, storage: chrome.storage.local });
+  return search({ item: lastItem, ctx, league, status, rates, edits: cleanEdits(edits), ms, started, tokens: null });
+}
+
+const HANDLERS = {
+  "price-check": (message) => runCheck(message.jpegBase64),
+  "search-again": (message) => runEdited(message.edits),
+};
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || message.type !== "price-check" || !sender.tab) return false;
-  runCheck(message.jpegBase64)
+  const handler = message && sender.tab && Object.hasOwn(HANDLERS, message.type) && HANDLERS[message.type];
+  if (!handler) return false;
+  handler(message)
     .then((result) => sendResponse({ ok: true, version: VERSION, result }))
     .catch((err) =>
       sendResponse({

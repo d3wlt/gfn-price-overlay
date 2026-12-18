@@ -10,11 +10,17 @@
   .hint { color: #666; font-size: 13px; font-weight: normal; }
   button { margin-top: 20px; padding: 6px 16px; font: inherit; }
   #status { margin-left: 10px; color: #2a7a2a; }
+  #status.bad { color: #b3261e; }
+  .keys { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; align-items: center; margin-top: 8px; }
+  .keys button { margin: 0; min-width: 150px; }
+  .keys button.recording { outline: 2px solid #c4a470; }
+  .keys button.clash { color: #b3261e; }
+  h2 { font-size: 16px; margin-top: 28px; }
 </style>
 </head>
 <body>
 <h1>GFN Price Overlay</h1>
-<p class="hint">In Path of Exile 2 on play.geforcenow.com, hover an item so its tooltip shows and press F9. Shift+F9 hides the panel.</p>
+<p class="hint">In Path of Exile 2 on play.geforcenow.com, hover an item so its tooltip shows and press the price check key (F9 unless you change it below).</p>
 <label for="key">Gemini API key <span class="hint">(stored only in this browser profile)</span></label>
 <input id="key" type="password" autocomplete="off" spellcheck="false">
 <label for="league">League</label>
@@ -27,7 +33,13 @@
 </select>
 <label for="model">Gemini model</label>
 <input id="model" type="text" spellcheck="false">
+<h2>Shortcuts</h2>
+<p class="hint">Click a shortcut, then press the new key or combination. Esc cancels. The game does not get a key while it is a shortcut here, so pick keys you do not use in the game.</p>
+<div class="keys" id="keys"></div>
+<button id="reset-keys" type="button">Reset shortcuts</button>
+<br>
 <button id="save" type="button">Save</button><span id="status" role="status"></span>
+<script src="keys.js"></script>
 <script type="module" src="options.js"></script>
 </body>
 </html>

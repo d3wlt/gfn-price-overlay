@@ -9,14 +9,22 @@
   let busy = false;
   let checks = 0;
   let captureMs = null;
-  const KEY_TEST_CODES = ["F6", "F7", "F10"];
-  const KEY_TEST_EXPECTED = ["F6", "F7", "Shift+F7", "F10", "Option+1"];
-  const keysSeen = new Set();
-  let clickMode = false;
+  const K = globalThis.gfnKeys;
+  let bindings = K.defaults();
+  let lastResponse = null;
+  let editMode = false;
+  let edits = null;
   let lockedElement = null;
-  let panelClicks = 0;
-  let relockedByPage = false;
-  let clickStatus = null;
+  let searching = false;
+  let editStatus = null;
+
+  if (chrome.storage) {
+    chrome.storage.local.get("keys").then((o) => (bindings = K.resolve(o.keys)), () => {});
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.keys) bindings = K.resolve(changes.keys.newValue);
+    });
+  }
+  const keyName = (action) => K.name(bindings[action]);
 
   function findVideo() {
     let best = null;
@@ -200,7 +208,7 @@
     return [
       header([title], ERROR),
       el({ padding: "10px 16px 0", textWrap: "pretty" }, detail && el({ color: MUTED, fontSize: "12px", marginBottom: "4px" }, detail), message),
-      footer((version ? "v" + version + " · " : "") + "Shift+F9 hides"),
+      footer((version ? "v" + version + " · " : "") + keyName("hide") + " hides"),
     ];
   }
 
@@ -230,7 +238,7 @@
       top,
       track,
       el({ padding: "0 16px", textAlign: "center", color: MUTED, fontSize: "12.5px" }, "Gemini, then the trade site. Usually 5 to 20 s."),
-      footer("Shift+F9 hides"),
+      footer(keyName("hide") + " hides"),
     ];
   }
 
@@ -303,7 +311,109 @@
     return s(ms.total + (captureMs || 0)) + " s: " + parts.join(", ");
   }
 
-  function renderResult(response) {
+  function editsFrom(mods) {
+    return mods.map((m) => ({ on: !!(m.matched && m.used), bound: m.matched && Number.isFinite(m.bound) ? m.bound : null }));
+  }
+
+  function boundText(n) {
+    return n === null ? "" : String(Math.round(n * 10) / 10);
+  }
+
+  function editRow(mod, i) {
+    const serif = { fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14.5px", lineHeight: "1.25", textAlign: "left" };
+    if (!mod.matched) return el({ ...serif, padding: "3px 8px 3px 30px", color: "#77748a" }, mod.line);
+    const on = edits[i].on;
+    const box = el({
+      width: "12px",
+      height: "12px",
+      boxSizing: "border-box",
+      borderRadius: "2px",
+      border: "1px solid " + (on ? MOD : alpha(MOD, 0.45)),
+      background: on ? MOD : "transparent",
+      boxShadow: on ? "inset 0 0 0 2px rgba(12,10,8,0.95)" : "none",
+    });
+    const toggle = el(
+      { display: "grid", gridTemplateColumns: "14px 1fr", columnGap: "8px", alignItems: "center", cursor: "pointer", userSelect: "none" },
+      box,
+      el({ ...serif, color: on ? MOD : "#77748a" }, mod.line)
+    );
+    toggle.dataset.modToggle = String(i);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = "any";
+    input.value = boundText(edits[i].bound);
+    input.dataset.modBound = String(i);
+    Object.assign(input.style, {
+      width: "52px",
+      boxSizing: "border-box",
+      padding: "2px 5px",
+      border: "1px solid " + alpha(GOLD, 0.4),
+      borderRadius: "2px",
+      background: "rgba(0,0,0,0.55)",
+      color: INK,
+      font: "13px/1.3 " + SANS,
+      fontVariantNumeric: "tabular-nums",
+      textAlign: "right",
+      outline: "none",
+      opacity: on ? "1" : "0.55",
+    });
+    return el(
+      {
+        display: "grid",
+        gridTemplateColumns: "1fr auto",
+        columnGap: "8px",
+        alignItems: "center",
+        padding: "3px 6px 3px 8px",
+        borderRadius: "2px",
+        background: on ? alpha(MOD, 0.1) : "transparent",
+        boxShadow: on ? "inset 0 0 0 1px " + alpha(MOD, 0.28) : "none",
+      },
+      toggle,
+      el({ display: "flex", alignItems: "center", gap: "5px", fontSize: "11px", color: FAINT }, mod.kind, input)
+    );
+  }
+
+  function actionButton(text, action, primary) {
+    const b = el(
+      {
+        padding: "5px 16px",
+        border: "1px solid " + alpha(GOLD, primary ? 0.75 : 0.4),
+        borderRadius: "3px",
+        background: primary ? alpha(GOLD, 0.18) : "transparent",
+        color: primary ? INK : MUTED,
+        fontWeight: "600",
+        cursor: "pointer",
+        userSelect: "none",
+      },
+      text
+    );
+    b.dataset.action = action;
+    return b;
+  }
+
+  function editBlock(r) {
+    const mods = r.mods || [];
+    const editable = mods.some((m) => m.matched);
+    editStatus = el({ minHeight: "16px", paddingTop: "5px", textAlign: "center", fontSize: "12px", color: MUTED }, "");
+    return el(
+      { display: "flex", flexDirection: "column", gap: "3px", padding: "10px 12px 0" },
+      ...mods.map(editRow),
+      !editable && el({ textAlign: "center", color: MUTED, fontSize: "12.5px" }, "No mods to change for this item."),
+      r.item.corrupted && el({ textAlign: "center", color: "#e0584a", fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "15px" }, "Corrupted"),
+      el({ marginTop: "4px", textAlign: "center", fontSize: "12px", color: FAINT, textWrap: "balance" }, r.used.join(", ")),
+      el(
+        { display: "flex", justifyContent: "center", gap: "8px", marginTop: "6px" },
+        editable && actionButton("Search again", "search", true),
+        actionButton("Done", "done", !editable)
+      ),
+      editStatus
+    );
+  }
+
+  function renderResult(response, editing) {
     if (!response) {
       return errorPanel("Price check failed", null, "No answer from the extension. Reload the GFN tab after updating it.");
     }
@@ -343,7 +453,7 @@
         r.used.join(", ")
       )
     );
-    out.push(body);
+    out.push(editing ? editBlock(r) : body);
 
     if (r.listings.length === 0) {
       out.push(rule(), el({ textAlign: "center", color: INK }, "No listings found."));
@@ -373,10 +483,12 @@
         { margin: "6px 16px 0", textAlign: "center", fontSize: "11.5px", color: FAINT, textWrap: "balance" },
         "Results from pathofexile.com/trade · " + r.league
       ),
-      footer(timingText(r.ms, captureMs)),
+      footer(timingText(r.ms, r.tokens === null ? null : captureMs)),
       el(
-        { padding: "0 12px 7px", textAlign: "center", fontSize: "11.5px", color: FAINT, fontVariantNumeric: "tabular-nums" },
-        (r.tokens ? r.tokens + " tokens · " : "") + "v" + response.version + " · Shift+F9 hides"
+        { padding: "0 12px 7px", textAlign: "center", fontSize: "11.5px", color: FAINT, fontVariantNumeric: "tabular-nums", textWrap: "balance" },
+        editing
+          ? keyName("edit") + " or Done gives the mouse back · Enter searches"
+          : (r.tokens ? r.tokens + " tokens · " : "") + "v" + response.version + " · " + keyName("hide") + " hides · " + keyName("edit") + " edits"
       )
     );
     return out;
@@ -408,133 +520,165 @@
     } finally {
       busy = false;
     }
-    if (generation === checks) show(renderResult(response));
+    if (generation !== checks) return;
+    lastResponse = response;
+    show(renderResult(response));
   }
 
-  function keyTestName(e) {
-    if (KEY_TEST_CODES.includes(e.code)) return (e.shiftKey ? "Shift+" : "") + e.code;
-    if (e.altKey && /^Digit[1-9]$/.test(e.code)) return "Option+" + e.code.slice(5);
-    return null;
-  }
-
-  function keyTestPanel() {
-    const missing = KEY_TEST_EXPECTED.filter((k) => !keysSeen.has(k));
-    return [
-      header(["Key test"], NEUTRAL),
-      el({ padding: "8px 16px 0", textAlign: "center" }, "Reached the extension: " + [...keysSeen].join(", ")),
-      el({ padding: "4px 16px 0", textAlign: "center", color: MUTED, fontSize: "12px" }, missing.length ? "Not seen yet: " + missing.join(", ") : "All test keys seen."),
-      footer("These keys are kept from the game during the test · Shift+F9 hides"),
-    ];
-  }
-
-  function clickTestPanel() {
-    const button = el(
-      {
-        margin: "10px auto 0",
-        width: "fit-content",
-        padding: "6px 18px",
-        border: "1px solid " + alpha(GOLD, 0.7),
-        borderRadius: "3px",
-        background: alpha(GOLD, 0.14),
-        color: INK,
-        fontWeight: "600",
-        cursor: "pointer",
-        userSelect: "none",
-      },
-      "Click me"
-    );
-    button.dataset.clickTest = "button";
-    clickStatus = el({ padding: "8px 16px 0", textAlign: "center", color: MUTED, fontSize: "12.5px" }, clickStatusText());
-    return [
-      header(["Mouse free"], NEUTRAL),
-      el({ padding: "8px 16px 0", textAlign: "center" }, "The game has let go of the mouse. Click the button below."),
-      button,
-      clickStatus,
-      footer("Option+0 or Option+F9 gives the mouse back to the game"),
-    ];
-  }
-
-  function clickStatusText() {
-    const parts = [panelClicks === 1 ? "1 click reached the panel" : panelClicks + " clicks reached the panel"];
-    if (relockedByPage) parts.push("the page took the mouse back on its own");
-    return parts.join(" · ");
-  }
-
-  function enterClickMode() {
-    clickMode = true;
-    panelClicks = 0;
-    relockedByPage = false;
+  function enterEditMode() {
+    if (busy) return;
+    if (!lastResponse || !lastResponse.ok) {
+      show(errorPanel("Nothing to edit", null, "Price-check an item first with " + keyName("check") + "."));
+      return;
+    }
+    editMode = true;
+    edits = editsFrom(lastResponse.result.mods || []);
     lockedElement = document.pointerLockElement;
     if (lockedElement) document.exitPointerLock();
-    show(clickTestPanel(), true);
+    show(renderResult(lastResponse, true), true);
     panel.style.pointerEvents = "auto";
+    panel.style.overflowY = "auto";
   }
 
-  function leaveClickMode() {
-    clickMode = false;
+  function leaveEditMode(relock) {
+    editMode = false;
+    if (panel.contains(document.activeElement)) document.activeElement.blur();
     panel.style.pointerEvents = "none";
+    panel.style.overflowY = "hidden";
+    show(renderResult(lastResponse));
     const target = lockedElement;
     lockedElement = null;
-    hide();
-    if (!target || !target.isConnected || document.pointerLockElement) return;
+    if (!relock || !target || !target.isConnected || document.pointerLockElement) return;
     Promise.resolve(target.requestPointerLock()).catch(() =>
       show(errorPanel("Mouse not returned", null, "Click the game once to give it the mouse back."))
     );
   }
 
-  function onPanelPointer(e) {
-    if (!clickMode || !panel || !panel.contains(e.target)) return;
-    e.stopImmediatePropagation();
-    if (e.type === "contextmenu" || e.type === "mousedown") e.preventDefault();
-    if (e.type === "click" && e.target.closest("[data-click-test]")) {
-      panelClicks++;
-      clickStatus.textContent = clickStatusText();
+  function rerenderEdit() {
+    const scroll = panel.scrollTop;
+    show(renderResult(lastResponse, true), true);
+    panel.scrollTop = scroll;
+  }
+
+  function readBounds() {
+    for (const input of panel.querySelectorAll("[data-mod-bound]")) {
+      const text = input.value.trim().replace(",", ".");
+      const n = Number(text);
+      if (text !== "" && !Number.isFinite(n)) return input.value;
+      edits[Number(input.dataset.modBound)].bound = text === "" ? null : n;
     }
+    return null;
+  }
+
+  function showBad(text) {
+    editStatus.style.color = ERROR;
+    editStatus.textContent = "Not a number: " + text;
+  }
+
+  async function searchAgain() {
+    if (searching) return;
+    const bad = readBounds();
+    if (bad !== null) return showBad(bad);
+    searching = true;
+    editStatus.style.color = MUTED;
+    editStatus.textContent = "Searching...";
+    let response = null;
+    try {
+      response = await chrome.runtime.sendMessage({ type: "search-again", edits });
+    } catch (err) {
+      response = { ok: false, stage: "extension", message: String(err && err.message ? err.message : err) };
+    } finally {
+      searching = false;
+    }
+    if (!response || !response.ok) {
+      if (!editMode) return;
+      editStatus.style.color = ERROR;
+      editStatus.textContent = "Search failed" + (response ? " (" + response.stage + "): " + response.message : "");
+      return;
+    }
+    lastResponse = response;
+    if (!editMode) return;
+    edits = editsFrom(response.result.mods || []);
+    rerenderEdit();
+  }
+
+  function nudge(input, up) {
+    const i = Number(input.dataset.modBound);
+    const text = input.value.trim().replace(",", ".");
+    const current = text === "" || !Number.isFinite(Number(text)) ? 0 : Number(text);
+    const step = Math.abs(current) >= 10 ? 1 : 0.1;
+    const next = Math.round((current + (up ? step : -step)) * 10) / 10;
+    input.value = boundText(next);
+    edits[i].bound = next;
+  }
+
+  function onPanelPointer(e) {
+    if (!editMode || !panel || !panel.contains(e.target)) return;
+    e.stopImmediatePropagation();
+    const input = e.target.closest("[data-mod-bound]");
+    if (e.type === "contextmenu" || (e.type === "mousedown" && !input)) e.preventDefault();
+    if (e.type === "wheel" && input) {
+      e.preventDefault();
+      nudge(input, e.deltaY < 0);
+      return;
+    }
+    if (e.type !== "click") return;
+    const toggle = e.target.closest("[data-mod-toggle]");
+    if (toggle) {
+      const bad = readBounds();
+      if (bad !== null) return showBad(bad);
+      const i = Number(toggle.dataset.modToggle);
+      edits[i].on = !edits[i].on;
+      rerenderEdit();
+      return;
+    }
+    const action = e.target.closest("[data-action]");
+    if (action && action.dataset.action === "search") searchAgain();
+    if (action && action.dataset.action === "done") leaveEditMode(true);
   }
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"]) {
     addEventListener(type, onPanelPointer, { capture: true, passive: false });
   }
   document.addEventListener("pointerlockchange", () => {
-    if (clickMode && document.pointerLockElement) {
-      relockedByPage = true;
-      if (clickStatus) clickStatus.textContent = clickStatusText();
-    }
+    if (editMode && document.pointerLockElement) leaveEditMode(false);
   });
 
+  function typingInPanel(e) {
+    return editMode && panel && panel.contains(e.target) && e.target.matches("[data-mod-bound]");
+  }
+
+  const swallowed = new Set();
+
   function onKey(e) {
-    if (e.code === HOTKEY && e.type === "keydown" && !e.repeat) keysSeen.add((e.altKey ? "Option+" : "") + (e.shiftKey ? "Shift+" : "") + "F9");
-    if (e.altKey && e.code === "Digit0") {
-      e.preventDefault();
+    const action = e.type === "keydown" ? K.actionFor(bindings, e) : null;
+    if (action) swallowed.add(e.code);
+    const held = e.type !== "keydown" && swallowed.has(e.code);
+    if (e.type === "keyup") swallowed.delete(e.code);
+    if (!action && !held && typingInPanel(e)) {
       e.stopImmediatePropagation();
-      if (e.type === "keydown" && !e.repeat) clickMode ? leaveClickMode() : enterClickMode();
-      return;
-    }
-    const testKey = e.code !== HOTKEY && !clickMode && keyTestName(e);
-    if (testKey) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.type === "keydown" && !e.repeat) {
-        keysSeen.add(testKey);
-        show(keyTestPanel());
+      if (e.type === "keydown" && e.key === "Enter") {
+        e.preventDefault();
+        searchAgain();
       }
       return;
     }
-    if (e.code !== HOTKEY) return;
+    if (!action && !held) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.type !== "keydown" || e.repeat) return;
-    if (e.altKey) {
-      clickMode ? leaveClickMode() : enterClickMode();
+    if (!action || e.repeat) return;
+    if (action === "edit") {
+      editMode ? leaveEditMode(true) : enterEditMode();
       return;
     }
-    if (clickMode) leaveClickMode();
-    if (e.shiftKey) {
+    if (editMode) leaveEditMode(true);
+    if (action === "hide") {
       checks++;
       hide();
     } else if (!busy) check();
   }
   addEventListener("keydown", onKey, true);
   addEventListener("keyup", onKey, true);
+  addEventListener("keypress", onKey, true);
 
   document.addEventListener("fullscreenchange", () => {
     if (!isShown() || !panel.matches(":popover-open")) return;

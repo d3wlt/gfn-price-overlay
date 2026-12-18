@@ -207,3 +207,38 @@ test("a 429 from the trade search stops with the wait time and no fetch call", a
   });
   assert.equal(urls.length, 1);
 });
+
+test("each matched mod comes back with its default bound so the panel can show and edit it", () => {
+  const { mods } = buildQuery(rare("accessory.ring", ["+85 to maximum Life", "20% increased Attribute Requirements", "Some unknown line"]), ctx);
+  assert.deepEqual(
+    mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound })),
+    [
+      { line: "+85 to maximum Life", matched: true, used: true, kind: "min", bound: 72 },
+      { line: "20% increased Attribute Requirements", matched: true, used: true, kind: "max", bound: 23 },
+      { line: "Some unknown line", matched: false, used: false, kind: undefined, bound: undefined },
+    ]
+  );
+});
+
+test("edited searches require every picked mod at the user's bound and skip the ones turned off", () => {
+  const lines = ["+30 to Spirit", "+85 to maximum Life", "+30 to Strength", "+30 to Dexterity"];
+  const edits = [{ on: true, bound: null }, { on: false, bound: 72 }, { on: true, bound: 40 }, { on: true, bound: 20 }];
+  const { body, used, mods } = buildQuery(rare("accessory.ring", lines), ctx, edits);
+  assert.deepEqual(body.query.stats[0], {
+    type: "and",
+    filters: [
+      { id: "explicit.stat_4080418644", value: { min: 40 } },
+      { id: "explicit.stat_3261801346", value: { min: 20 } },
+    ],
+  });
+  assert.deepEqual(body.query.stats[1].filters.map((f) => f.value), [undefined, undefined]);
+  assert.equal(mods[1].used, false);
+  assert.ok(used.includes("3 mods you picked, all required"));
+});
+
+test("turning every mod off searches the category without stat filters", () => {
+  const { body, used } = buildQuery(rare("accessory.ring", ["+85 to maximum Life"]), ctx, [{ on: false, bound: 72 }]);
+  assert.equal(body.query.stats, undefined);
+  assert.equal(body.query.filters.type_filters.filters.category.option, "accessory.ring");
+  assert.ok(used.includes("no mods, base type only"));
+});

@@ -27,7 +27,54 @@ async function loadLeagues() {
   }
 }
 
-const settings = await chrome.storage.local.get(["geminiKey", "model", "league", "status"]);
+const K = globalThis.gfnKeys;
+const keysBox = document.getElementById("keys");
+let recording = null;
+
+function renderKeys() {
+  const clashes = new Set(K.duplicates(keys).flatMap(([a, b]) => [a, b]));
+  keysBox.replaceChildren();
+  for (const [action, { label }] of Object.entries(K.ACTIONS)) {
+    const name = document.createElement("span");
+    name.textContent = label;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.action = action;
+    button.textContent = recording === action ? "Press a key..." : K.name(keys[action]);
+    button.classList.toggle("recording", recording === action);
+    button.classList.toggle("clash", clashes.has(action));
+    button.addEventListener("click", () => {
+      recording = recording === action ? null : action;
+      renderKeys();
+    });
+    keysBox.append(name, button);
+  }
+}
+
+addEventListener("keydown", (e) => {
+  if (!recording) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.code === "Escape") {
+    recording = null;
+    return renderKeys();
+  }
+  const binding = K.fromEvent(e);
+  if (!binding) return;
+  keys[recording] = binding;
+  recording = null;
+  renderKeys();
+}, true);
+
+document.getElementById("reset-keys").addEventListener("click", () => {
+  keys = K.defaults();
+  recording = null;
+  renderKeys();
+});
+
+const settings = await chrome.storage.local.get(["geminiKey", "model", "league", "status", "keys"]);
+let keys = K.resolve(settings.keys);
+renderKeys();
 keyInput.value = settings.geminiKey || "";
 statusSelect.value = settings.status || "securable";
 modelInput.value = settings.model || DEFAULT_MODEL;
@@ -41,7 +88,15 @@ loadLeagues().then((leagues) => {
 });
 
 document.getElementById("save").addEventListener("click", async () => {
+  const clashes = K.duplicates(keys);
+  if (clashes.length > 0) {
+    status.classList.add("bad");
+    status.textContent = clashes[0][2] + " is used twice. Change one of them first.";
+    return;
+  }
+  status.classList.remove("bad");
   await chrome.storage.local.set({
+    keys,
     geminiKey: keyInput.value.trim(),
     model: modelInput.value.trim() || DEFAULT_MODEL,
     league: leagueSelect.value,

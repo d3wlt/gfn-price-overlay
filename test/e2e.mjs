@@ -177,37 +177,75 @@ try {
   const hidden = await evaluate("document.querySelector('[popover]').style.display");
   check("Shift+F9 hides the panel", "none", hidden === "none", hidden);
 
-  const f7 = { key: "F7", code: "F7", windowsVirtualKeyCode: 118, nativeVirtualKeyCode: 118 };
-  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...f7 }, s);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...f7 }, s);
-  await sleep(300);
-  const keyTest = await evaluate("document.querySelector('[popover]').style.display + ' ' + document.querySelector('[popover]').textContent");
-  check("F7 shows the key test", "block Key test ... F7", /^block Key testReached the extension:[^N]* F7(,|Not|$)/.test(keyTest), keyTest.slice(0, 90));
-  const f7Keys = await evaluate("window.gameKeys.join(',')");
-  check("the game does not see F7 during the key test", "no F7", !f7Keys.includes("F7"), f7Keys || "(none)");
+  const popover = "document.querySelector('[popover]')";
+  const keyPress = async (k, modifiers = 0) => {
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...k, modifiers }, s);
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...k, modifiers }, s);
+  };
+  const clickAt = async (selector) => {
+    const box = await evaluate("(() => { const r = document.querySelector(" + JSON.stringify(selector) + ").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 }, s);
+    }
+  };
 
-  const zero = { key: "0", code: "Digit0", windowsVirtualKeyCode: 48, nativeVirtualKeyCode: 48, modifiers: 1 };
-  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...zero }, s);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...zero }, s);
+  await keyPress(key, 1);
   await sleep(500);
-  const freed = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), document.querySelector('[popover]').style.pointerEvents, document.querySelector('[popover]').textContent.slice(0, 10)].join(' | ')");
-  check("Option+0 frees the mouse and makes the panel clickable", "null | auto | Mouse free", freed === "null | auto | Mouse free", freed);
+  const freed = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents, " + popover + ".style.display, document.querySelectorAll('[data-mod-toggle]').length > 0, document.querySelectorAll('[data-mod-bound]').length > 0].join(' | ')");
+  check("Option+F9 brings the result back with editable mods and frees the mouse", "null | auto | block | true | true", freed === "null | auto | block | true | true", freed);
 
-  const box = await evaluate("(() => { const r = document.querySelector('[data-click-test]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
-  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-    await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 }, s);
+  const lastToggle = await evaluate("[...document.querySelectorAll('[data-mod-toggle]')].pop().dataset.modToggle");
+  await clickAt("[data-mod-toggle='" + lastToggle + "']");
+  await sleep(300);
+  const dimmed = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity");
+  check("a click on a mod turns it off", "0.55", dimmed === "0.55", dimmed);
+
+  const firstBound = await evaluate("document.querySelector('[data-mod-bound]').dataset.modBound");
+  const input = "[data-mod-bound='" + firstBound + "']";
+  await clickAt(input);
+  await evaluate("document.querySelector(" + JSON.stringify(input) + ").select()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "1", code: "Digit1", text: "1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "1", code: "Digit1", windowsVirtualKeyCode: 49, nativeVirtualKeyCode: 49 }, s);
+  await sleep(200);
+  const typed = await evaluate("document.querySelector(" + JSON.stringify(input) + ").value + ' | game keys ' + (window.gameKeys.join(',') || 'none')");
+  check("typing a bound fills the field and the game gets no key", "1 | game keys none", typed === "1 | game keys none", typed);
+
+  const searchStarted = Date.now();
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  let edited = "";
+  while (Date.now() - searchStarted < 30000) {
+    await sleep(500);
+    edited = await evaluate(popover + ".textContent");
+    if (!edited.includes("Searching...")) break;
   }
-  await sleep(300);
-  const clicked = await evaluate("document.querySelector('[popover]').textContent.includes('1 click reached the panel') + ' | game clicks ' + window.gameClicks + ' | lock ' + String(document.pointerLockElement && document.pointerLockElement.id)");
-  check("a click on the panel reaches it and not the game", "true | game clicks 0 | lock null", clicked === "true | game clicks 0 | lock null", clicked);
+  const editedOk = /mods? you picked/.test(edited) && /\d listed|No listings found/.test(edited) && !/Search failed|Gemini \d/.test(edited);
+  check("Enter searches again with the edits and without Gemini", "N mods you picked ... listed, no Gemini timing", editedOk, edited.slice(0, 260) + " (" + ((Date.now() - searchStarted) / 1000).toFixed(1) + " s)");
+  const stillOff = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity + ' | ' + document.querySelector(" + JSON.stringify(input) + ").value");
+  check("the new result keeps the edits", "0.55 | 1", stillOff === "0.55 | 1", stillOff);
+  const clicks = await evaluate("window.gameClicks + ' | lock ' + String(document.pointerLockElement && document.pointerLockElement.id)");
+  check("clicks in edit mode never reach the game", "0 | lock null", clicks === "0 | lock null", clicks);
 
-  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, modifiers: 1 }, s);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers: 1 }, s);
+  await clickAt("[data-action='done']");
   await sleep(500);
-  const back = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), document.querySelector('[popover]').style.pointerEvents, document.querySelector('[popover]').style.display].join(' | ')");
-  check("Option+F9 again gives the mouse back to the game", "remote-video | none | none", back === "remote-video | none | none", back);
-  const finalKeys = await evaluate("window.gameKeys.join(',')");
-  check("game never saw any F9", "no F9", !finalKeys.includes("F9"), finalKeys || "(none)");
+  const back = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents, " + popover + ".style.display, document.querySelectorAll('[data-mod-bound]').length].join(' | ')");
+  check("Done gives the mouse back and leaves a read-only result", "remote-video | none | block | 0", back === "remote-video | none | block | 0", back);
+
+  const rebound = await send(
+    "Runtime.evaluate",
+    { expression: "chrome.storage.local.set({ keys: { hide: { code: 'F8' } } }).then(() => true)", awaitPromise: true, returnByValue: true },
+    sw
+  );
+  await sleep(300);
+  const f8 = { key: "F8", code: "F8", windowsVirtualKeyCode: 119, nativeVirtualKeyCode: 119 };
+  await keyPress(f8);
+  await sleep(300);
+  const customHide = await evaluate(popover + ".style.display + ' | game keys ' + (window.gameKeys.join(',') || 'none')");
+  check("a shortcut changed in the options works at once", "none | game keys none", rebound.result.value === true && customHide === "none | game keys none", customHide);
+  await keyPress(key, 8);
+  await sleep(300);
+  const shiftF9 = await evaluate("window.gameKeys.join(',') || 'none'");
+  check("the old hide combination goes back to the game", "F9", shiftF9 === "F9", shiftF9);
   ws.close();
 } finally {
   chrome.kill();

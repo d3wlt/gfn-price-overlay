@@ -118,10 +118,29 @@ function maxFor(value) {
   return Math.abs(value) >= 10 ? Math.ceil(max - 1e-9) : Math.ceil(max * 10 - 1e-9) / 10;
 }
 
-function filterFor(id, value) {
+function defaultBound(id, value) {
   const lower = LOWER_IS_BETTER.has(id);
-  const limit = lower ? maxFor(value) : minFor(value);
-  return limit === null ? { id } : { id, value: { [lower ? "max" : "min"]: limit } };
+  return { kind: lower ? "max" : "min", bound: lower ? maxFor(value) : minFor(value) };
+}
+
+function filterWith(id, kind, bound) {
+  return bound === null ? { id } : { id, value: { [kind]: bound } };
+}
+
+function modsOf(explicit, edits) {
+  return explicit.matches.map((m, i) => {
+    if (!m.id) return { line: m.line, matched: false, used: false };
+    const { kind, bound } = defaultBound(m.id, m.value);
+    const edit = edits && edits[i];
+    return {
+      line: m.line,
+      matched: true,
+      used: edit ? edit.on : true,
+      ids: m.ids,
+      kind,
+      bound: edit ? edit.bound : bound,
+    };
+  });
 }
 
 function prefersLocal(item, ctx) {
@@ -130,19 +149,24 @@ function prefersLocal(item, ctx) {
   return group === "weapon" || group === "armour";
 }
 
-function statGroups(matched) {
-  const singles = matched.filter((m) => m.ids.length === 1);
-  const multis = matched.filter((m) => m.ids.length > 1);
-  const allowMiss = matched.length >= 3 && singles.length >= 2;
+function statGroups(picked, edited) {
+  const singles = picked.filter((m) => m.ids.length === 1);
+  const multis = picked.filter((m) => m.ids.length > 1);
+  const allowMiss = !edited && picked.length >= 3 && singles.length >= 2;
   const groups = [];
   if (singles.length > 0) {
-    const filters = singles.map((m) => filterFor(m.ids[0], m.value));
+    const filters = singles.map((m) => filterWith(m.ids[0], m.kind, m.bound));
     groups.push(allowMiss ? { type: "count", value: { min: singles.length - 1 }, filters } : { type: "and", filters });
   }
   for (const m of multis) {
-    groups.push({ type: "count", value: { min: 1 }, filters: m.ids.map((id) => filterFor(id, m.value)) });
+    groups.push({ type: "count", value: { min: 1 }, filters: m.ids.map((id) => filterWith(id, m.kind, m.bound)) });
   }
   return { groups, missed: allowMiss ? 1 : 0 };
+}
+
+function pickedText(count) {
+  if (count === 0) return "no mods, base type only";
+  return count === 1 ? "1 mod you picked" : count + " mods you picked, all required";
 }
 
 function listingFilters(item, rarity, used) {
@@ -154,16 +178,16 @@ function listingFilters(item, rarity, used) {
   return filters;
 }
 
-export function buildQuery(item, ctx) {
+export function buildQuery(item, ctx, edits = null) {
   const query = { status: { option: ctx.status || "securable" } };
   const used = [];
   const rarity = String(item.rarity || "").toLowerCase();
   const base = String(item.base_type || "").trim();
   const name = String(item.name || "").trim();
   const knownBase = ctx.types.get(base.toLowerCase());
-  const finish = (explicit) => {
+  const finish = (explicit, mods = []) => {
     query.filters = { ...query.filters, ...listingFilters(item, rarity, used) };
-    return { body: { query, sort: { price: "asc" } }, used, explicit };
+    return { body: { query, sort: { price: "asc" } }, used, explicit, mods };
   };
 
   if (rarity === "unique" && name) {
@@ -175,10 +199,11 @@ export function buildQuery(item, ctx) {
 
   if (rarity === "rare" || rarity === "magic") {
     const explicit = findExplicitSection(item.sections || [], ctx.stats.get("explicit"), prefersLocal(item, ctx));
-    const matched = explicit ? explicit.matches.filter((m) => m.id) : [];
-    if (matched.length > 0) {
-      const { groups, missed } = statGroups(matched);
-      query.stats = groups;
+    if (explicit && explicit.matches.some((m) => m.id)) {
+      const mods = modsOf(explicit, edits);
+      const picked = mods.filter((m) => m.used);
+      const { groups, missed } = statGroups(picked, !!edits);
+      if (groups.length > 0) query.stats = groups;
       const typeFilters = { rarity: { option: "nonunique" } };
       if (ctx.categories.has(item.category)) {
         typeFilters.category = { option: item.category };
@@ -189,10 +214,11 @@ export function buildQuery(item, ctx) {
       }
       query.filters = { type_filters: { filters: typeFilters } };
       used.push(
-        (missed === 0 ? "all " + matched.length : matched.length - missed + " of " + matched.length) +
-          " mods at 85%+ of yours"
+        edits
+          ? pickedText(picked.length)
+          : (missed === 0 ? "all " + picked.length : picked.length - missed + " of " + picked.length) + " mods at 85%+ of yours"
       );
-      return finish(explicit);
+      return finish(explicit, mods);
     }
   }
 

@@ -12,6 +12,7 @@ const outDir = process.argv[2] || "/tmp/gfn-panel-preview";
 const background = process.argv[3] || new URL("./fixtures/spirit-fang-1280.jpg", import.meta.url).pathname;
 const only = process.argv[4];
 const contentJs = pathToFileURL(new URL("../extension/content.js", import.meta.url).pathname).href;
+const keysJs = pathToFileURL(new URL("../extension/keys.js", import.meta.url).pathname).href;
 const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/" + name, import.meta.url)));
 
 const ctx = {
@@ -24,9 +25,18 @@ const ctx = {
 const rates = parseRates(fixture("ninja-currency.json"));
 const spiritFang = parseGeminiPayload(fixture("gemini-spirit-fang.json"));
 const rareQuery = buildQuery(spiritFang, ctx);
-const rareMods = rareQuery.explicit.matches.map((m) => ({ line: m.line, used: !!m.id }));
+const rareMods = rareQuery.mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound }));
 const uniqueQuery = buildQuery({ rarity: "unique", name: "Agnar", base_type: "Vampiric Longsword", sections: [] }, ctx);
 
+const stressMods = [
+  { line: "+128 to maximum Energy Shield", matched: true, used: true, kind: "min", bound: 108 },
+  { line: "112% increased Evasion Rating and Energy Shield", matched: true, used: true, kind: "min", bound: 95 },
+  { line: "+41% to Cold Resistance", matched: true, used: true, kind: "min", bound: 34 },
+  { line: "1% increased Spirit Reservation Efficiency of Buff Skills per 100 Maximum Life", matched: false, used: false },
+  { line: "+38% to Lightning Resistance", matched: true, used: false, kind: "min", bound: 32 },
+  { line: "18% increased Stun Threshold while you have at least 200 Strength", matched: true, used: true, kind: "min", bound: null },
+  { line: "20% increased Attribute Requirements", matched: true, used: true, kind: "max", bound: 23 },
+];
 const ok = (result) => {
   const estimate = estimatePrice(result.listings, rates, result.total);
   if (estimate && estimate.mode === "converted") {
@@ -36,7 +46,7 @@ const ok = (result) => {
   const total = result.ms;
   const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.3.2", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.4.0", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({
@@ -103,14 +113,7 @@ const cases = {
       { amount: 2100, currency: "exalted", age: "6d" },
       { amount: 2400, currency: "exalted", age: "12d" },
     ],
-    mods: [
-      { line: "+128 to maximum Energy Shield", used: true },
-      { line: "112% increased Evasion Rating and Energy Shield", used: true },
-      { line: "+41% to Cold Resistance", used: true },
-      { line: "1% increased Spirit Reservation Efficiency of Buff Skills per 100 Maximum Life", used: false },
-      { line: "+38% to Lightning Resistance", used: true },
-      { line: "18% increased Stun Threshold while you have at least 200 Strength", used: true },
-    ],
+    mods: stressMods,
     tokens: 2311,
     ms: 14800,
   }),
@@ -124,6 +127,9 @@ const cases = {
     tokens: 1405,
     ms: 3900,
   }),
+  edit: "stress",
+  editrare: "rare",
+  editunique: "unique",
   errorlong: {
     ok: false,
     version: "0.1.0",
@@ -141,7 +147,8 @@ const page = (name) => `<!doctype html><html><head><meta charset="utf-8"><title>
 <video id="v" autoplay muted playsinline style="position:fixed;right:0;bottom:0;width:4px;height:4px;opacity:0"></video>
 <pre id="metrics" style="position:fixed;right:8px;bottom:4px;margin:0;color:#7f7;font:12px monospace"></pre>
 <script>
-const response = ${JSON.stringify(cases[name]).replace(/</g, "\\u003c")};
+const response = ${JSON.stringify(typeof cases[name] === "string" ? cases[cases[name]] : cases[name]).replace(/</g, "\\u003c")};
+const editing = ${typeof cases[name] === "string"};
 Object.defineProperty(window, "chrome", {
   configurable: true,
   value: { runtime: { getManifest: () => ({ version: "0.1.0" }), sendMessage: () => response === null ? new Promise(() => {}) : Promise.resolve(response) } },
@@ -155,6 +162,7 @@ function fire() {
   const v = document.getElementById("v");
   if (!v.videoWidth) return requestAnimationFrame(fire);
   dispatchEvent(new KeyboardEvent("keydown", { code: "F9", key: "F9", bubbles: true }));
+  if (editing) setTimeout(() => dispatchEvent(new KeyboardEvent("keydown", { code: "F9", key: "F9", altKey: true, bubbles: true })), 100);
   setTimeout(() => {
     const p = document.querySelector("[popover]");
     const m = p ? { open: p.matches(":popover-open"), width: p.offsetWidth, height: p.offsetHeight, clipped: p.scrollHeight > p.clientHeight, clippedX: [p, ...p.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth + 1), e2eReading: p.textContent.startsWith("Reading item"), e2eResult: /Spirit Fang/.test(p.textContent) && /\\d listed|No listings found/.test(p.textContent) && !/Price check failed/.test(p.textContent), animations: document.getAnimations().map((a) => a.playState), text: p.textContent.slice(0, 60) } : { panel: "missing" };
@@ -164,6 +172,7 @@ function fire() {
 }
 fire();
 </script>
+<script src="${keysJs}"></script>
 <script src="${contentJs}"></script>
 </body></html>`;
 
