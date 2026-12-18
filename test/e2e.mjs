@@ -223,8 +223,45 @@ try {
   check("Enter searches again with the edits and without Gemini", "N mods you picked ... listed, no Gemini timing", editedOk, edited.slice(0, 260) + " (" + ((Date.now() - searchStarted) / 1000).toFixed(1) + " s)");
   const stillOff = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity + ' | ' + document.querySelector(" + JSON.stringify(input) + ").value");
   check("the new result keeps the edits", "0.55 | 1", stillOff === "0.55 | 1", stillOff);
+  await clickAt("[data-mod-toggle='" + lastToggle + "']");
+  await sleep(300);
+  const enterStarted = Date.now();
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  let afterToggle = "";
+  while (Date.now() - enterStarted < 30000) {
+    await sleep(500);
+    afterToggle = await evaluate(popover + ".textContent");
+    if (!afterToggle.includes("Searching...")) break;
+  }
+  const enterKeys = await evaluate("window.gameKeys.join(',') || 'none'");
+  check("Enter after a toggle searches with the mod back on and never reaches the game", "6 mods you picked | none", /6 mods you picked/.test(afterToggle) + " | " + enterKeys === "true | none", (afterToggle.match(/\d+ mods? you picked[^,]*/) || ["no picked line"])[0] + " | " + enterKeys);
   const clicks = await evaluate("window.gameClicks + ' | lock ' + String(document.pointerLockElement && document.pointerLockElement.id)");
   check("clicks in edit mode never reach the game", "0 | lock null", clicks === "0 | lock null", clicks);
+
+  await keyPress({ key: "w", code: "KeyW", text: "w", windowsVirtualKeyCode: 87, nativeVirtualKeyCode: 13 });
+  await sleep(200);
+  const letterKeys = await evaluate("window.gameKeys.join(',') || 'none'");
+  check("a letter key in edit mode with no field focused never reaches the game", "none", letterKeys === "none", letterKeys);
+
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
+  await sleep(100);
+  const midSearch = await evaluate(popover + ".textContent.includes('Searching...')");
+  await clickAt("[data-action='done']");
+  await sleep(500);
+  const doneMid = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents].join(' | ')");
+  check("Done works while a search is running", "true | remote-video | none", midSearch + " | " + doneMid === "true | remote-video | none", midSearch + " | " + doneMid);
+  await sleep(8000);
+  const afterStale = await evaluate("document.querySelectorAll('[data-mod-bound]').length + ' | ' + " + popover + ".textContent.includes('Searching...')");
+  check("the cancelled search does not bring the edit view back", "0 | false", afterStale === "0 | false", afterStale);
+
+  await keyPress(key, 1);
+  await sleep(500);
+  await clickAt("[data-mod-toggle='" + lastToggle + "']");
+  await sleep(300);
+  const reentered = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity");
+  check("edit mode answers clicks again after a cancelled search", "0.55", reentered === "0.55", reentered);
 
   await clickAt("[data-action='done']");
   await sleep(500);

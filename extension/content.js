@@ -316,7 +316,7 @@
   }
 
   function boundText(n) {
-    return n === null ? "" : String(Math.round(n * 10) / 10);
+    return n === null ? "" : String(n);
   }
 
   function editRow(mod, i) {
@@ -540,18 +540,21 @@
     panel.style.overflowY = "auto";
   }
 
-  function leaveEditMode(relock) {
+  function leaveEditMode(relock, showResult) {
     editMode = false;
+    searching = false;
+    checks++;
     if (panel.contains(document.activeElement)) document.activeElement.blur();
     panel.style.pointerEvents = "none";
     panel.style.overflowY = "hidden";
-    show(renderResult(lastResponse));
+    if (showResult) show(renderResult(lastResponse));
     const target = lockedElement;
     lockedElement = null;
     if (!relock || !target || !target.isConnected || document.pointerLockElement) return;
-    Promise.resolve(target.requestPointerLock()).catch(() =>
-      show(errorPanel("Mouse not returned", null, "Click the game once to give it the mouse back."))
-    );
+    const generation = checks;
+    Promise.resolve(target.requestPointerLock()).catch(() => {
+      if (generation === checks && !editMode) show(errorPanel("Mouse not returned", null, "Click the game once to give it the mouse back."));
+    });
   }
 
   function rerenderEdit() {
@@ -576,28 +579,27 @@
   }
 
   async function searchAgain() {
-    if (searching) return;
+    if (searching || !(lastResponse.result.mods || []).some((m) => m.matched)) return;
     const bad = readBounds();
     if (bad !== null) return showBad(bad);
     searching = true;
+    const generation = ++checks;
     editStatus.style.color = MUTED;
     editStatus.textContent = "Searching...";
     let response = null;
     try {
-      response = await chrome.runtime.sendMessage({ type: "search-again", edits });
+      response = await chrome.runtime.sendMessage({ type: "search-again", checkId: lastResponse.result.checkId, edits });
     } catch (err) {
       response = { ok: false, stage: "extension", message: String(err && err.message ? err.message : err) };
-    } finally {
-      searching = false;
     }
+    if (generation !== checks) return;
+    searching = false;
     if (!response || !response.ok) {
-      if (!editMode) return;
       editStatus.style.color = ERROR;
       editStatus.textContent = "Search failed" + (response ? " (" + response.stage + "): " + response.message : "");
       return;
     }
     lastResponse = response;
-    if (!editMode) return;
     edits = editsFrom(response.result.mods || []);
     rerenderEdit();
   }
@@ -619,10 +621,14 @@
     if (e.type === "contextmenu" || (e.type === "mousedown" && !input)) e.preventDefault();
     if (e.type === "wheel" && input) {
       e.preventDefault();
+      if (searching) return;
       nudge(input, e.deltaY < 0);
       return;
     }
     if (e.type !== "click") return;
+    const action = e.target.closest("[data-action]");
+    if (action && action.dataset.action === "done") return leaveEditMode(true, true);
+    if (searching) return;
     const toggle = e.target.closest("[data-mod-toggle]");
     if (toggle) {
       const bad = readBounds();
@@ -632,45 +638,47 @@
       rerenderEdit();
       return;
     }
-    const action = e.target.closest("[data-action]");
     if (action && action.dataset.action === "search") searchAgain();
-    if (action && action.dataset.action === "done") leaveEditMode(true);
   }
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu", "wheel"]) {
     addEventListener(type, onPanelPointer, { capture: true, passive: false });
   }
   document.addEventListener("pointerlockchange", () => {
-    if (editMode && document.pointerLockElement) leaveEditMode(false);
+    if (editMode && document.pointerLockElement) leaveEditMode(false, true);
   });
 
   function typingInPanel(e) {
     return editMode && panel && panel.contains(e.target) && e.target.matches("[data-mod-bound]");
   }
 
+  function plainTyping(e) {
+    return !e.altKey && !e.ctrlKey && !e.metaKey && !/^F\d+$/.test(e.code);
+  }
+
   const swallowed = new Set();
+  addEventListener("blur", () => swallowed.clear());
 
   function onKey(e) {
-    const action = e.type === "keydown" ? K.actionFor(bindings, e) : null;
-    if (action) swallowed.add(e.code);
-    const held = e.type !== "keydown" && swallowed.has(e.code);
+    const typing = typingInPanel(e);
+    const action = e.type === "keydown" && !e.repeat && !(typing && plainTyping(e)) ? K.actionFor(bindings, e) : null;
+    if (action || (editMode && e.type === "keydown")) swallowed.add(e.code);
+    const held = !action && swallowed.has(e.code);
     if (e.type === "keyup") swallowed.delete(e.code);
-    if (!action && !held && typingInPanel(e)) {
-      e.stopImmediatePropagation();
-      if (e.type === "keydown" && e.key === "Enter") {
+    if (!action && !held) return;
+    e.stopImmediatePropagation();
+    if (!action) {
+      if (editMode && e.type === "keydown" && (e.code === "Enter" || e.code === "NumpadEnter")) {
         e.preventDefault();
         searchAgain();
       }
       return;
     }
-    if (!action && !held) return;
     e.preventDefault();
-    e.stopImmediatePropagation();
-    if (!action || e.repeat) return;
     if (action === "edit") {
-      editMode ? leaveEditMode(true) : enterEditMode();
+      editMode ? leaveEditMode(true, true) : enterEditMode();
       return;
     }
-    if (editMode) leaveEditMode(true);
+    if (editMode) leaveEditMode(true, false);
     if (action === "hide") {
       checks++;
       hide();

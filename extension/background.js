@@ -112,9 +112,10 @@ async function runCheck(jpegBase64) {
     })
   );
   if (!item.found) throw new StageError("gemini", "no item tooltip found in the frame");
-  await chrome.storage.session.set({ lastItem: item });
+  const checkId = crypto.randomUUID();
+  await chrome.storage.session.set({ lastItem: { checkId, item } });
   const tokens = usage ? (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0) : null;
-  return search({ item, ctx, league, status, rates, edits: null, ms, started, tokens });
+  return { ...(await search({ item, ctx, league, status, rates, edits: null, ms, started, tokens })), checkId };
 }
 
 function cleanEdits(edits) {
@@ -125,20 +126,23 @@ function cleanEdits(edits) {
   }));
 }
 
-async function runEdited(edits) {
+async function runEdited(checkId, edits) {
   const started = Date.now();
   const ms = {};
-  const settings = await prepare();
   const { lastItem } = await chrome.storage.session.get("lastItem");
-  if (!lastItem) throw new StageError("edit", "Price-check an item first, then search again.");
+  if (!lastItem || lastItem.checkId !== checkId) {
+    throw new StageError("edit", "This is no longer the last item read. Price-check it again, then edit.");
+  }
+  const settings = await prepare();
   const { ctx, league, status } = await tradeContext(settings, ms);
   const rates = loadRates({ league, storage: chrome.storage.local });
-  return search({ item: lastItem, ctx, league, status, rates, edits: cleanEdits(edits), ms, started, tokens: null });
+  const result = await search({ item: lastItem.item, ctx, league, status, rates, edits: cleanEdits(edits), ms, started, tokens: null });
+  return { ...result, checkId };
 }
 
 const HANDLERS = {
   "price-check": (message) => runCheck(message.jpegBase64),
-  "search-again": (message) => runEdited(message.edits),
+  "search-again": (message) => runEdited(message.checkId, message.edits),
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

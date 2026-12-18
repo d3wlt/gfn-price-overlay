@@ -51,10 +51,22 @@ function renderKeys() {
   }
 }
 
+addEventListener("mousedown", (e) => {
+  if (!recording || e.target.closest("#keys button[data-action]")) return;
+  recording = null;
+  renderKeys();
+}, true);
+addEventListener("blur", () => {
+  if (!recording) return;
+  recording = null;
+  renderKeys();
+});
+
 addEventListener("keydown", (e) => {
   if (!recording) return;
   e.preventDefault();
   e.stopPropagation();
+  if (e.repeat) return;
   if (e.code === "Escape") {
     recording = null;
     return renderKeys();
