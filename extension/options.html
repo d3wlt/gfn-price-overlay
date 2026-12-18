@@ -16,6 +16,8 @@
   .keys button.recording { outline: 2px solid #c4a470; }
   .keys button.clash { color: #b3261e; }
   h2 { font-size: 16px; margin-top: 28px; }
+  label.check { display: flex; gap: 8px; align-items: center; font-weight: normal; }
+  label.check input { width: auto; margin: 0; }
 </style>
 </head>
 <body>
@@ -37,6 +39,7 @@
 <p class="hint">Click a shortcut, then press the new key or combination. Esc cancels. The game does not get a key while it is a shortcut here, so pick keys you do not use in the game.</p>
 <div class="keys" id="keys"></div>
 <button id="reset-keys" type="button">Reset shortcuts</button>
+<label class="check"><input id="edit-after-check" type="checkbox"> Open the edit view right after each price check (frees the mouse)</label>
 <br>
 <button id="save" type="button">Save</button><span id="status" role="status"></span>
 <script src="keys.js"></script>

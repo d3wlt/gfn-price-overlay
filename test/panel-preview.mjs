@@ -53,7 +53,7 @@ const ok = (result) => {
   const total = result.ms;
   const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.5.1", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.6.0", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({

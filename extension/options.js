@@ -6,6 +6,7 @@ const leagueSelect = document.getElementById("league");
 const modelInput = document.getElementById("model");
 const statusSelect = document.getElementById("status-option");
 const status = document.getElementById("status");
+const editAfterCheckBox = document.getElementById("edit-after-check");
 
 function addOption(id) {
   const option = document.createElement("option");
@@ -84,11 +85,12 @@ document.getElementById("reset-keys").addEventListener("click", () => {
   renderKeys();
 });
 
-const settings = await chrome.storage.local.get(["geminiKey", "model", "league", "status", "keys"]);
+const settings = await chrome.storage.local.get(["geminiKey", "model", "league", "status", "keys", "editAfterCheck"]);
 let keys = K.resolve(settings.keys);
 renderKeys();
 keyInput.value = settings.geminiKey || "";
 statusSelect.value = settings.status || "securable";
+editAfterCheckBox.checked = settings.editAfterCheck !== false;
 modelInput.value = settings.model || DEFAULT_MODEL;
 if (settings.league) addOption(settings.league);
 leagueSelect.value = settings.league || "";
@@ -113,6 +115,7 @@ document.getElementById("save").addEventListener("click", async () => {
     model: modelInput.value.trim() || DEFAULT_MODEL,
     league: leagueSelect.value,
     status: statusSelect.value,
+    editAfterCheck: editAfterCheckBox.checked,
   });
   status.textContent = "Saved";
   setTimeout(() => (status.textContent = ""), 2000);

@@ -167,6 +167,8 @@ try {
   check("still fullscreen after the check", "fullscreen-container", stillFs === "fullscreen-container", String(stillFs));
   const gameKeys = await evaluate("window.gameKeys.join(',')");
   check("game page never saw F9", "no F9", !gameKeys.includes("F9"), gameKeys || "(none)");
+  const autoEdit = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), (document.querySelector('[popover]') || {}).style.pointerEvents, document.querySelectorAll('[data-mod-bound]').length > 0].join(' | ')");
+  check("F9 opens the edit view by itself and frees the mouse", "null | auto | true", autoEdit === "null | auto | true", autoEdit);
 
   const shot = await send("Page.captureScreenshot", { format: "png" }, s);
   writeFileSync(shotPath, Buffer.from(shot.data, "base64"));

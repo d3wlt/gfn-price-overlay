@@ -18,11 +18,17 @@
   let searching = false;
   let opening = false;
   let editStatus = null;
+  let editAfterCheck = true;
 
   if (chrome.storage) {
-    chrome.storage.local.get("keys").then((o) => (bindings = K.resolve(o.keys)), () => {});
+    chrome.storage.local.get(["keys", "editAfterCheck"]).then((o) => {
+      bindings = K.resolve(o.keys);
+      editAfterCheck = o.editAfterCheck !== false;
+    }, () => {});
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.keys) bindings = K.resolve(changes.keys.newValue);
+      if (area !== "local") return;
+      if (changes.keys) bindings = K.resolve(changes.keys.newValue);
+      if (changes.editAfterCheck) editAfterCheck = changes.editAfterCheck.newValue !== false;
     });
   }
   const keyName = (action) => K.name(bindings[action]);
@@ -524,7 +530,8 @@
     }
     if (generation !== checks) return;
     lastResponse = response;
-    show(renderResult(response));
+    if (response && response.ok && editAfterCheck) enterEditMode();
+    else show(renderResult(response));
   }
 
   function enterEditMode() {

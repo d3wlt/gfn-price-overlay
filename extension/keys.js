@@ -2,7 +2,7 @@ globalThis.gfnKeys = (() => {
   const ACTIONS = {
     check: { label: "Price check", binding: { code: "F9", alt: false, shift: false, ctrl: false, meta: false } },
     hide: { label: "Hide the panel", binding: { code: "F9", alt: false, shift: true, ctrl: false, meta: false } },
-    edit: { label: "Free the mouse to edit the search", binding: { code: "F9", alt: true, shift: false, ctrl: false, meta: false } },
+    edit: { label: "Open or close the edit view (frees the mouse)", binding: { code: "F9", alt: true, shift: false, ctrl: false, meta: false } },
   };
   const MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^CapsLock$|^Fn/;
 
