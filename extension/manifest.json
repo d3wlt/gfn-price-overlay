@@ -1,20 +1,33 @@
 {
   "manifest_version": 3,
   "name": "GFN Price Overlay",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Path of Exile 2 price check on GeForce NOW in the browser: F9 reads the item tooltip and shows trade prices.",
-  "permissions": ["storage"],
+  "permissions": [
+    "storage"
+  ],
   "host_permissions": [
     "https://www.pathofexile.com/*",
-    "https://generativelanguage.googleapis.com/*"
+    "https://generativelanguage.googleapis.com/*",
+    "https://poe.ninja/*"
   ],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
     {
-      "matches": ["https://play.geforcenow.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://play.geforcenow.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_start"
     }
   ],
-  "options_ui": { "page": "options.html", "open_in_tab": true }
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  }
 }

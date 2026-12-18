@@ -19,6 +19,12 @@
 <input id="key" type="password" autocomplete="off" spellcheck="false">
 <label for="league">League</label>
 <select id="league"></select>
+<label for="status-option">Listings to compare</label>
+<select id="status-option">
+  <option value="securable">Instant buyout only</option>
+  <option value="available">Instant buyout or seller online</option>
+  <option value="any">Any, including offline sellers</option>
+</select>
 <label for="model">Gemini model</label>
 <input id="model" type="text" spellcheck="false">
 <button id="save" type="button">Save</button><span id="status" role="status"></span>

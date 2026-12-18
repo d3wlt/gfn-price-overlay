@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap } from "../extension/lib/item.js";
+import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap } from "../extension/lib/item.js";
 import { parseGeminiPayload } from "../extension/lib/gemini.js";
 import { categoryMap } from "../extension/lib/trade.js";
+import { parseRates, estimatePrice, inDivine } from "../extension/lib/price.js";
 
 const CHROME = process.env.CFT_BIN;
 const outDir = process.argv[2] || "/tmp/gfn-panel-preview";
@@ -18,13 +19,25 @@ const ctx = {
   types: buildTypeMap(fixture("items.json"), fixture("static.json")),
   names: buildNameMap(fixture("items.json")),
   categories: categoryMap(fixture("filters.json")),
+  groups: buildGroupMap(fixture("items.json")),
 };
+const rates = parseRates(fixture("ninja-currency.json"));
 const spiritFang = parseGeminiPayload(fixture("gemini-spirit-fang.json"));
 const rareQuery = buildQuery(spiritFang, ctx);
 const rareMods = rareQuery.explicit.matches.map((m) => ({ line: m.line, used: !!m.id }));
 const uniqueQuery = buildQuery({ rarity: "unique", name: "Agnar", base_type: "Vampiric Longsword", sections: [] }, ctx);
 
-const ok = (result) => ({ ok: true, version: "0.1.0", result });
+const ok = (result) => {
+  const estimate = estimatePrice(result.listings, rates, result.total);
+  if (estimate && estimate.mode === "converted") {
+    const perUnit = estimate.unit === "divine" ? 1 : rates.exaltedPerDivine;
+    for (const l of result.listings) l.converted = inDivine(l.amount, l.currency, rates) * perUnit;
+  }
+  const total = result.ms;
+  const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
+  ms.total = total;
+  return { ok: true, version: "0.3.0", result: { ...result, estimate, ms } };
+};
 const cases = {
   rare: ok({
     item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },

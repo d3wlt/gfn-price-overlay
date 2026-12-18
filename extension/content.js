@@ -8,6 +8,7 @@
   let hideTimer = null;
   let busy = false;
   let checks = 0;
+  let captureMs = null;
 
   function findVideo() {
     let best = null;
@@ -225,39 +226,37 @@
     return el({ maxWidth: "100%", lineHeight: "1.5", textWrap: "balance" }, label);
   }
 
-  function estimate(listings) {
-    const currency = listings[0].currency;
-    if (listings.some((l) => l.currency !== currency)) {
-      const cheapest = listings[0];
-      return el(
-        {},
-        el({ fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14px", letterSpacing: "0.04em", color: MUTED }, "Cheapest live listing"),
-        el({ fontSize: "21px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, amountText(cheapest.amount) + " " + cheapest.currency),
-        el({ fontSize: "12px", color: MUTED }, "Listings use different currencies, so no median")
-      );
+  const RELIABILITY = { high: "High confidence", medium: "Medium confidence", low: "Low confidence" };
+
+  function estimate(e) {
+    const label = (text) => el({ fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14px", letterSpacing: "0.04em", color: MUTED }, text);
+    const big = (text) => el({ fontSize: "21px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, text);
+    const note = (text) => el({ fontSize: "12px", color: MUTED, fontVariantNumeric: "tabular-nums" }, text);
+    if (e.mode === "cheapest") {
+      return el({}, label("Cheapest listing"), big(amountText(e.value) + " " + e.unit), note("No currency rates, so no median"));
     }
-    const sample = listings.slice(0, 5).map((l) => Number(l.amount)).sort((a, b) => a - b);
-    const mid = Math.floor(sample.length / 2);
-    const median = sample.length % 2 ? sample[mid] : (sample[mid - 1] + sample[mid]) / 2;
-    const count = sample.length === 1 ? "the cheapest live listing" : "the " + sample.length + " cheapest live listings";
+    const sample = e.sampleSize === 1 ? "the cheapest listing" : "the " + e.sampleSize + " cheapest listings";
     return el(
       {},
-      el({ fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "14px", letterSpacing: "0.04em", color: MUTED }, "Estimated value"),
-      el({ fontSize: "21px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, "≈ " + amountText(median) + " " + currency),
-      el({ fontSize: "12px", color: MUTED }, (sample.length === 1 ? "From " : "Median of ") + count),
-      sample.length > 1 &&
-        el(
-          { fontSize: "12px", color: MUTED, fontVariantNumeric: "tabular-nums" },
-          "Range: " + amountText(sample[0]) + " to " + amountText(sample[sample.length - 1]) + " " + currency
-        )
+      label("Estimated value"),
+      big("≈ " + amountText(e.value) + " " + e.unit),
+      note(
+        (e.sampleSize === 1 ? "From " : "Median of ") +
+          sample +
+          (e.dropped ? ", " + e.dropped + " far cheaper skipped" : "") +
+          (e.mode === "converted" ? ", converted by poe.ninja rates" : "")
+      ),
+      e.sampleSize > 1 && note("Range: " + amountText(e.low) + " to " + amountText(e.high) + " " + e.unit),
+      note(RELIABILITY[e.reliability] + " · asking prices, not sales")
     );
   }
 
-  function listingRows(listings) {
-    const columns = { display: "grid", gridTemplateColumns: "76px 1fr 56px", columnGap: "6px", padding: "2px 10px" };
+  function listingRows(listings, unit) {
+    const columns = { display: "grid", gridTemplateColumns: "64px 1fr 72px 52px", columnGap: "6px", padding: "2px 10px" };
     const head = el(
       { ...columns, fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "13px", letterSpacing: "0.04em", color: MUTED, borderBottom: "1px solid " + alpha(GOLD, 0.2) },
       el({ gridColumn: "1 / 3" }, "Price"),
+      el({ textAlign: "right" }, unit ? "In " + unit : ""),
       el({ textAlign: "right" }, "Listed")
     );
     const rows = listings.map((l, i) =>
@@ -265,10 +264,19 @@
         { ...columns, fontVariantNumeric: "tabular-nums", background: i % 2 ? "transparent" : "rgba(255,240,210,0.035)" },
         el({ textAlign: "right", color: INK, fontWeight: "600" }, amountText(l.amount)),
         el({ color: INK, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, l.currency),
+        el({ textAlign: "right", color: MUTED }, unit && l.currency !== unit && Number.isFinite(l.converted) ? "≈ " + amountText(l.converted) : ""),
         el({ textAlign: "right", color: MUTED }, l.age)
       )
     );
     return [head, ...rows];
+  }
+
+  function timingText(ms, captureMs) {
+    const s = (n) => (n / 1000).toFixed(1);
+    const parts = [["capture", captureMs], ["data", ms.data], ["Gemini", ms.gemini], ["search", ms.search], ["fetch", ms.fetch], ["rates", ms.rates]]
+      .filter(([, n]) => n !== undefined && n !== null)
+      .map(([name, n]) => name + " " + s(n));
+    return s(ms.total + (captureMs || 0)) + " s: " + parts.join(", ");
   }
 
   function renderResult(response) {
@@ -327,12 +335,12 @@
             background: "rgba(255,240,210,0.045)",
             boxShadow: "inset 0 0 0 1px " + alpha(GOLD, 0.3),
           },
-          estimate(r.listings)
+          estimate(r.estimate)
         ),
         el(
           { margin: "10px 12px 0" },
           el({ padding: "0 10px 3px", fontWeight: "600", color: INK, fontVariantNumeric: "tabular-nums" }, r.total.toLocaleString("en-GB") + " listed"),
-          ...listingRows(r.listings)
+          ...listingRows(r.listings, r.estimate && r.estimate.mode === "converted" ? r.estimate.unit : null)
         )
       );
     }
@@ -341,8 +349,10 @@
         { margin: "6px 16px 0", textAlign: "center", fontSize: "11.5px", color: FAINT, textWrap: "balance" },
         "Results from pathofexile.com/trade · " + r.league
       ),
-      footer(
-        (r.ms / 1000).toFixed(1) + " s" + (r.tokens ? " · " + r.tokens + " tokens" : "") + " · v" + response.version + " · Shift+F9 hides"
+      footer(timingText(r.ms, captureMs)),
+      el(
+        { padding: "0 12px 7px", textAlign: "center", fontSize: "11.5px", color: FAINT, fontVariantNumeric: "tabular-nums" },
+        (r.tokens ? r.tokens + " tokens · " : "") + "v" + response.version + " · Shift+F9 hides"
       )
     );
     return out;
@@ -355,8 +365,10 @@
       return;
     }
     let jpegBase64;
+    const captureStarted = performance.now();
     try {
       jpegBase64 = grabJpegBase64(video);
+      captureMs = Math.round(performance.now() - captureStarted);
     } catch (err) {
       show(errorPanel("Price check failed", "Stage: capture", String(err && err.name ? err.name : err)));
       return;

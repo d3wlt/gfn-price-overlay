@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, matchLine, summarizeListings, ageText } from "../extension/lib/item.js";
+import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap, matchLine, summarizeListings, ageText } from "../extension/lib/item.js";
 import { parseGeminiPayload } from "../extension/lib/gemini.js";
 import { categoryMap, defaultLeague, loadTradeData, searchAndFetch } from "../extension/lib/trade.js";
 
@@ -10,6 +10,7 @@ const ctx = {
   stats: buildStatIndex(fixture("stats.json")),
   types: buildTypeMap(fixture("items.json"), fixture("static.json")),
   names: buildNameMap(fixture("items.json")),
+  groups: buildGroupMap(fixture("items.json")),
   categories: categoryMap(fixture("filters.json")),
 };
 const spiritFang = parseGeminiPayload(fixture("gemini-spirit-fang.json"));
@@ -25,14 +26,14 @@ test("rare weapon from the real Gemini read searches its explicit mods only, not
   assert.equal(group.type, "count");
   assert.deepEqual(group.value, { min: 5 });
   assert.deepEqual(group.filters, [
-    { id: "explicit.stat_681332047", value: { min: 19 } },
+    { id: "explicit.stat_210067635", value: { min: 19 } },
     { id: "explicit.stat_1368271171", value: { min: 12 } },
     { id: "explicit.stat_1509134228", value: { min: 136 } },
     { id: "explicit.stat_709508406", value: { min: 65 } },
     { id: "explicit.stat_9187492", value: { min: 3.4 } },
     { id: "explicit.stat_1940865751", value: { min: 24 } },
   ]);
-  assert.deepEqual(used, ["Two-Handed Sword", "5 of 6 mods at 85%+ of yours"]);
+  assert.deepEqual(used, ["Two-Handed Sword", "5 of 6 mods at 85%+ of yours", "not corrupted"]);
   assert.deepEqual(body.sort, { price: "asc" });
 });
 
@@ -45,7 +46,7 @@ test("reduced and less lines match the increased and more stat with a negative v
 test("negative values get no minimum", () => {
   const item = { rarity: "magic", name: "x", base_type: "Holy Longsword", category: "", sections: [["10% reduced Attack Speed"]] };
   const { body } = buildQuery(item, ctx);
-  assert.deepEqual(body.query.stats[0], { type: "and", filters: [{ id: "explicit.stat_681332047" }] });
+  assert.deepEqual(body.query.stats[0], { type: "and", filters: [{ id: "explicit.stat_210067635" }] });
   assert.equal(body.query.type, "Holy Longsword");
 });
 
@@ -83,6 +84,85 @@ test("currency searches by type and an unknown item fails at the match stage", (
     () => buildQuery({ rarity: "normal", name: "", base_type: "Not A Real Base", sections: [] }, ctx),
     (err) => err.stage === "match" && /Not A Real Base/.test(err.message)
   );
+});
+
+const explicitIndex = ctx.stats.get("explicit");
+const rare = (category, lines, extra = {}) => ({ rarity: "rare", name: "x", base_type: "Holy Longsword", category, sections: [lines], ...extra });
+
+test("literal numbers in trade text pick the candidate and stay out of the value", () => {
+  const speed = matchLine("12% increased Attack Speed per 20 Dexterity", explicitIndex);
+  assert.equal(speed.id, "explicit.stat_720908147");
+  assert.equal(speed.value, 12);
+  const spirit = matchLine("+30 to Spirit while you have at least 200 Strength", explicitIndex);
+  assert.equal(spirit.id, "explicit.stat_3044685077");
+  assert.equal(spirit.value, 30);
+  const life = matchLine("1% increased Spell Damage per 100 Maximum Life", explicitIndex);
+  assert.equal(life.id, "explicit.stat_3491815140");
+  assert.equal(life.value, 1);
+  assert.equal(matchLine("12% increased Attack Speed per 15 Dexterity", explicitIndex).id, null);
+});
+
+test("local stat wins on weapons and armour, the global one stays on jewellery", () => {
+  assert.equal(matchLine("23% increased Attack Speed", explicitIndex, true).id, "explicit.stat_210067635");
+  assert.equal(matchLine("23% increased Attack Speed", explicitIndex, false).id, "explicit.stat_681332047");
+  const weapon = buildQuery(rare("weapon.twosword", ["23% increased Attack Speed"]), ctx);
+  assert.equal(weapon.body.query.stats[0].filters[0].id, "explicit.stat_210067635");
+  const ring = buildQuery(rare("accessory.ring", ["23% increased Attack Speed"]), ctx);
+  assert.equal(ring.body.query.stats[0].filters[0].id, "explicit.stat_681332047");
+  const anyWeapon = buildQuery(rare("weapon", ["23% increased Attack Speed"]), ctx);
+  assert.equal(anyWeapon.body.query.stats[0].filters[0].id, "explicit.stat_210067635");
+});
+
+test("same-text duplicate stats become their own count-1 group", () => {
+  const { body, used } = buildQuery(rare("accessory.ring", ["+30 to Spirit", "+85 to maximum Life"]), ctx);
+  assert.deepEqual(body.query.stats, [
+    { type: "and", filters: [{ id: "explicit.stat_3299347043", value: { min: 72 } }] },
+    {
+      type: "count",
+      value: { min: 1 },
+      filters: [
+        { id: "explicit.stat_3981240776", value: { min: 25 } },
+        { id: "explicit.stat_2704225257", value: { min: 25 } },
+      ],
+    },
+  ]);
+  assert.ok(used.includes("all 2 mods at 85%+ of yours"));
+});
+
+test("the one allowed miss applies to single-id mods only", () => {
+  const lines = ["+30 to Spirit", "+85 to maximum Life", "+30 to Strength", "+30 to Dexterity"];
+  const { body, used } = buildQuery(rare("accessory.ring", lines), ctx);
+  assert.equal(body.query.stats.length, 2);
+  assert.deepEqual(body.query.stats[0].value, { min: 2 });
+  assert.equal(body.query.stats[0].filters.length, 3);
+  assert.deepEqual(body.query.stats[1].value, { min: 1 });
+  assert.ok(used.includes("3 of 4 mods at 85%+ of yours"));
+});
+
+test("lower-is-better stats get a max bound, higher-is-better a min", () => {
+  const filterFor = (line) => buildQuery(rare("accessory.ring", [line]), ctx).body.query.stats[0].filters[0];
+  assert.deepEqual(filterFor("20% increased Attribute Requirements"), { id: "explicit.stat_3639275092", value: { max: 23 } });
+  assert.deepEqual(filterFor("20% reduced Attribute Requirements"), { id: "explicit.stat_3639275092", value: { max: -17 } });
+  assert.deepEqual(filterFor("6% increased Attribute Requirements"), { id: "explicit.stat_3639275092", value: { max: 6.9 } });
+  assert.deepEqual(filterFor("+85 to maximum Life"), { id: "explicit.stat_3299347043", value: { min: 72 } });
+});
+
+test("listings collapse per account and rare, magic, normal and unique items must not be corrupted", () => {
+  const rareRead = buildQuery(rare("weapon.twosword", ["23% increased Attack Speed"], { corrupted: false }), ctx);
+  assert.deepEqual(rareRead.body.query.filters.trade_filters, { filters: { collapse: { option: "true" } } });
+  assert.deepEqual(rareRead.body.query.filters.misc_filters, { filters: { corrupted: { option: "false" } } });
+  assert.ok(rareRead.used.includes("not corrupted"));
+  assert.equal(rareRead.body.query.status.option, "securable");
+  const unique = buildQuery({ rarity: "unique", name: "Headhunter", base_type: "Heavy Belt", sections: [] }, ctx);
+  assert.deepEqual(unique.body.query.filters.misc_filters.filters, { corrupted: { option: "false" } });
+  const normal = buildQuery({ rarity: "normal", name: "", base_type: "Holy Longsword", sections: [] }, ctx);
+  assert.deepEqual(normal.body.query.filters.misc_filters.filters, { corrupted: { option: "false" } });
+  const corrupted = buildQuery(rare("weapon.twosword", ["23% increased Attack Speed"], { corrupted: true }), ctx);
+  assert.equal(corrupted.body.query.filters.misc_filters, undefined);
+  assert.equal(corrupted.body.query.filters.trade_filters.filters.collapse.option, "true");
+  const currency = buildQuery({ rarity: "currency", name: "", base_type: "Chaos Orb", sections: [] }, ctx);
+  assert.deepEqual(currency.body.query.filters, { trade_filters: { filters: { collapse: { option: "true" } } } });
+  assert.equal(buildQuery({ rarity: "currency", name: "", base_type: "Chaos Orb", sections: [] }, { ...ctx, status: "available" }).body.query.status.option, "available");
 });
 
 test("league default skips Standard, Hardcore and HC leagues", () => {

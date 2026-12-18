@@ -4,6 +4,7 @@ import { defaultLeague } from "./lib/trade.js";
 const keyInput = document.getElementById("key");
 const leagueSelect = document.getElementById("league");
 const modelInput = document.getElementById("model");
+const statusSelect = document.getElementById("status-option");
 const status = document.getElementById("status");
 
 function addOption(id) {
@@ -26,8 +27,9 @@ async function loadLeagues() {
   }
 }
 
-const settings = await chrome.storage.local.get(["geminiKey", "model", "league"]);
+const settings = await chrome.storage.local.get(["geminiKey", "model", "league", "status"]);
 keyInput.value = settings.geminiKey || "";
+statusSelect.value = settings.status || "securable";
 modelInput.value = settings.model || DEFAULT_MODEL;
 if (settings.league) addOption(settings.league);
 leagueSelect.value = settings.league || "";
@@ -43,6 +45,7 @@ document.getElementById("save").addEventListener("click", async () => {
     geminiKey: keyInput.value.trim(),
     model: modelInput.value.trim() || DEFAULT_MODEL,
     league: leagueSelect.value,
+    status: statusSelect.value,
   });
   status.textContent = "Saved";
   setTimeout(() => (status.textContent = ""), 2000);

@@ -1,5 +1,8 @@
+import { LOWER_IS_BETTER } from "./stat-hints.js";
+
 const NUMBER = /[+-]?\d+(?:\.\d+)?/g;
 const SOURCE_SUFFIX = /\s*\((?:implicit|rune|crafted|enchant|fractured|desecrated|augmented)\)\s*$/i;
+const LOCAL_SUFFIX = /\s*\(local\)\s*$/i;
 const OPPOSITES = [
   ["increased", "reduced"],
   ["more", "less"],
@@ -12,13 +15,20 @@ export function templateOf(line) {
   return { template, values };
 }
 
+function slotsOf(text) {
+  return (String(text).match(/#|[+-]?\d+(?:\.\d+)?/g) || []).map((token) => (token === "#" ? null : Number(token)));
+}
+
 export function buildStatIndex(statsJson) {
   const index = new Map();
   for (const group of statsJson.result) {
     const byTemplate = new Map();
     for (const entry of group.entries) {
-      const key = templateOf(entry.text).template;
-      if (!byTemplate.has(key)) byTemplate.set(key, entry);
+      const local = LOCAL_SUFFIX.test(entry.text);
+      const text = entry.text.replace(LOCAL_SUFFIX, "");
+      const key = templateOf(text).template;
+      if (!byTemplate.has(key)) byTemplate.set(key, []);
+      byTemplate.get(key).push({ id: entry.id, text: entry.text, local, slots: slotsOf(text) });
     }
     index.set(group.id, byTemplate);
   }
@@ -33,6 +43,14 @@ export function buildTypeMap(itemsJson, staticJson) {
   return types;
 }
 
+export function buildGroupMap(itemsJson) {
+  const groups = new Map();
+  for (const group of itemsJson.result) {
+    for (const entry of group.entries) if (entry.type) groups.set(entry.type.toLowerCase(), group.id);
+  }
+  return groups;
+}
+
 export function buildNameMap(itemsJson) {
   const names = new Map();
   for (const group of itemsJson.result) {
@@ -41,29 +59,47 @@ export function buildNameMap(itemsJson) {
   return names;
 }
 
-function statValue(values, negate) {
-  if (values.length === 0) return null;
-  const v = values.length >= 2 ? (values[0] + values[1]) / 2 : values[0];
+function statValue(values, slots, negate) {
+  const open = values.filter((_, i) => slots[i] === null);
+  if (open.length === 0) return null;
+  const v = open.length >= 2 ? (open[0] + open[1]) / 2 : open[0];
   return negate ? -v : v;
 }
 
-export function matchLine(line, statsByTemplate) {
+function pickCandidates(candidates, values, preferLocal) {
+  let fits = candidates.filter(
+    (c) => c.slots.length === values.length && c.slots.every((slot, i) => slot === null || slot === values[i])
+  );
+  if (fits.length === 0) return [];
+  const literals = (c) => c.slots.filter((slot) => slot !== null).length;
+  const most = Math.max(...fits.map(literals));
+  fits = fits.filter((c) => literals(c) === most);
+  const wanted = fits.filter((c) => c.local === preferLocal);
+  return wanted.length > 0 ? wanted : fits;
+}
+
+function hit(line, picked, values, negate) {
+  const ids = [...new Set(picked.map((c) => c.id))];
+  return { line, id: ids[0], ids, text: picked[0].text, value: statValue(values, picked[0].slots, negate) };
+}
+
+export function matchLine(line, statsByTemplate, preferLocal = false) {
   const { template, values } = templateOf(line);
-  const direct = statsByTemplate.get(template);
-  if (direct) return { line, id: direct.id, text: direct.text, value: statValue(values, false) };
+  const direct = pickCandidates(statsByTemplate.get(template) || [], values, preferLocal);
+  if (direct.length > 0) return hit(line, direct, values, false);
   for (const [a, b] of OPPOSITES) {
     for (const [from, to] of [[a, b], [b, a]]) {
       if (!template.includes(from)) continue;
-      const swapped = statsByTemplate.get(template.replace(from, to));
-      if (swapped) return { line, id: swapped.id, text: swapped.text, value: statValue(values, true) };
+      const swapped = pickCandidates(statsByTemplate.get(template.replace(from, to)) || [], values, preferLocal);
+      if (swapped.length > 0) return hit(line, swapped, values, true);
     }
   }
   return { line, id: null };
 }
 
-export function findExplicitSection(sections, explicitIndex) {
+export function findExplicitSection(sections, explicitIndex, preferLocal = false) {
   for (let i = sections.length - 1; i >= 0; i--) {
-    const matches = sections[i].map((line) => matchLine(line, explicitIndex));
+    const matches = sections[i].map((line) => matchLine(line, explicitIndex, preferLocal));
     const hits = matches.filter((m) => m.id).length;
     if (hits > 0 && hits * 2 >= matches.length) return { index: i, matches };
   }
@@ -76,35 +112,73 @@ function minFor(value) {
   return value >= 10 ? Math.floor(min) : Math.floor(min * 10) / 10;
 }
 
+function maxFor(value) {
+  if (value === null || value === 0) return null;
+  const max = value * (value > 0 ? 1.15 : 0.85);
+  return Math.abs(value) >= 10 ? Math.ceil(max - 1e-9) : Math.ceil(max * 10 - 1e-9) / 10;
+}
+
+function filterFor(id, value) {
+  const lower = LOWER_IS_BETTER.has(id);
+  const limit = lower ? maxFor(value) : minFor(value);
+  return limit === null ? { id } : { id, value: { [lower ? "max" : "min"]: limit } };
+}
+
+function prefersLocal(item, ctx) {
+  if (ctx.categories.has(item.category)) return /^(weapon|armour)(?:\.|$)/.test(item.category);
+  const group = ctx.groups && ctx.groups.get(String(item.base_type || "").trim().toLowerCase());
+  return group === "weapon" || group === "armour";
+}
+
+function statGroups(matched) {
+  const singles = matched.filter((m) => m.ids.length === 1);
+  const multis = matched.filter((m) => m.ids.length > 1);
+  const allowMiss = matched.length >= 3 && singles.length >= 2;
+  const groups = [];
+  if (singles.length > 0) {
+    const filters = singles.map((m) => filterFor(m.ids[0], m.value));
+    groups.push(allowMiss ? { type: "count", value: { min: singles.length - 1 }, filters } : { type: "and", filters });
+  }
+  for (const m of multis) {
+    groups.push({ type: "count", value: { min: 1 }, filters: m.ids.map((id) => filterFor(id, m.value)) });
+  }
+  return { groups, missed: allowMiss ? 1 : 0 };
+}
+
+function listingFilters(item, rarity, used) {
+  const filters = { trade_filters: { filters: { collapse: { option: "true" } } } };
+  if (["normal", "magic", "rare", "unique"].includes(rarity) && !item.corrupted) {
+    filters.misc_filters = { filters: { corrupted: { option: "false" } } };
+    used.push("not corrupted");
+  }
+  return filters;
+}
+
 export function buildQuery(item, ctx) {
-  const query = { status: { option: ctx.status || "available" } };
+  const query = { status: { option: ctx.status || "securable" } };
   const used = [];
   const rarity = String(item.rarity || "").toLowerCase();
   const base = String(item.base_type || "").trim();
   const name = String(item.name || "").trim();
   const knownBase = ctx.types.get(base.toLowerCase());
+  const finish = (explicit) => {
+    query.filters = { ...query.filters, ...listingFilters(item, rarity, used) };
+    return { body: { query, sort: { price: "asc" } }, used, explicit };
+  };
 
   if (rarity === "unique" && name) {
     query.name = ctx.names.get(name.toLowerCase()) || name;
     if (knownBase) query.type = knownBase;
     used.push("unique " + name);
-    return { body: { query, sort: { price: "asc" } }, used, explicit: null };
+    return finish(null);
   }
 
   if (rarity === "rare" || rarity === "magic") {
-    const explicit = findExplicitSection(item.sections || [], ctx.stats.get("explicit"));
+    const explicit = findExplicitSection(item.sections || [], ctx.stats.get("explicit"), prefersLocal(item, ctx));
     const matched = explicit ? explicit.matches.filter((m) => m.id) : [];
     if (matched.length > 0) {
-      const filters = matched.map((m) => {
-        const min = minFor(m.value);
-        return min === null ? { id: m.id } : { id: m.id, value: { min } };
-      });
-      const need = matched.length >= 3 ? matched.length - 1 : matched.length;
-      query.stats = [
-        need === matched.length
-          ? { type: "and", filters }
-          : { type: "count", value: { min: need }, filters },
-      ];
+      const { groups, missed } = statGroups(matched);
+      query.stats = groups;
       const typeFilters = { rarity: { option: "nonunique" } };
       if (ctx.categories.has(item.category)) {
         typeFilters.category = { option: item.category };
@@ -115,9 +189,10 @@ export function buildQuery(item, ctx) {
       }
       query.filters = { type_filters: { filters: typeFilters } };
       used.push(
-        (need === matched.length ? "all " + need : need + " of " + matched.length) + " mods at 85%+ of yours"
+        (missed === 0 ? "all " + matched.length : matched.length - missed + " of " + matched.length) +
+          " mods at 85%+ of yours"
       );
-      return { body: { query, sort: { price: "asc" } }, used, explicit };
+      return finish(explicit);
     }
   }
 
@@ -125,7 +200,7 @@ export function buildQuery(item, ctx) {
   if (!type) throw new StageError("match", "Unknown item: " + (name || base || "nothing read"));
   query.type = type;
   used.push(type);
-  return { body: { query, sort: { price: "asc" } }, used, explicit: null };
+  return finish(null);
 }
 
 export function summarizeListings(fetchJson, limit) {
