@@ -14,6 +14,7 @@
   let lastResponse = null;
   let editMode = false;
   let edits = null;
+  let options = null;
   let lockedElement = null;
   let searching = false;
   let opening = false;
@@ -322,6 +323,26 @@
     return mods.map((m) => ({ on: !!(m.matched && m.used), bound: m.matched && Number.isFinite(m.bound) ? m.bound : null }));
   }
 
+  function searchable(result) {
+    return (
+      (result.mods || []).some((m) => m.matched) ||
+      (result.controls || []).length > 0 ||
+      !!(result.scope && result.scope.available) ||
+      !!(result.corrupted && result.corrupted.available)
+    );
+  }
+
+  function optionsFrom(result) {
+    const controls = {};
+    for (const c of result.controls || []) controls[c.key] = { on: c.on, value: c.value };
+    const scope = result.scope || {};
+    return {
+      scope: scope.exact === false ? "category" : "exact",
+      notCorrupted: !result.corrupted || result.corrupted.not !== false,
+      controls,
+    };
+  }
+
   function boundText(n) {
     return n === null ? "" : String(n);
   }
@@ -383,6 +404,79 @@
     );
   }
 
+  function chip(on, ...children) {
+    return el(
+      {
+        display: "flex",
+        alignItems: "center",
+        gap: "5px",
+        padding: "3px 7px",
+        border: "1px solid " + (on ? alpha(GOLD, 0.75) : alpha(GOLD, 0.3)),
+        borderRadius: "3px",
+        background: on ? alpha(GOLD, 0.16) : "transparent",
+        color: on ? INK : "#77748a",
+        fontSize: "12.5px",
+        userSelect: "none",
+      },
+      ...children
+    );
+  }
+
+  function nameBar(r) {
+    const scope = r.scope;
+    const bar = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" };
+    const nameStyle = { fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "15px", lineHeight: "1.25", textAlign: "left" };
+    let name;
+    if (scope && scope.available) {
+      name = chip(true, el(nameStyle, options.scope === "exact" ? scope.exactLabel : "Category: " + scope.categoryLabel));
+      name.style.cursor = "pointer";
+      name.dataset.scopeToggle = "1";
+    } else {
+      name = el({ ...nameStyle, color: INK }, r.item.name || r.item.base || "");
+    }
+    const corrupted = r.corrupted;
+    let side = null;
+    if (corrupted && corrupted.available) {
+      side = chip(!options.notCorrupted, el({ cursor: "pointer" }, options.notCorrupted ? "Not Corrupted" : "Corrupted"));
+      side.style.cursor = "pointer";
+      side.dataset.corruptedToggle = "1";
+    }
+    return el(bar, name, side);
+  }
+
+  function controlChip(c) {
+    const state = options.controls[c.key] || { on: c.on, value: c.value };
+    const input = document.createElement("input");
+    input.type = "text";
+    input.inputMode = "numeric";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = boundText(state.value);
+    input.dataset.controlValue = c.key;
+    Object.assign(input.style, {
+      width: "34px",
+      boxSizing: "border-box",
+      padding: "1px 4px",
+      border: "1px solid " + alpha(GOLD, 0.4),
+      borderRadius: "2px",
+      background: "rgba(0,0,0,0.55)",
+      color: INK,
+      font: "12.5px/1.3 " + SANS,
+      fontVariantNumeric: "tabular-nums",
+      textAlign: "right",
+      outline: "none",
+      opacity: state.on ? "1" : "0.55",
+    });
+    const label = el({ cursor: "pointer" }, c.label);
+    label.dataset.controlToggle = c.key;
+    return chip(state.on, label, input);
+  }
+
+  function controlsRow(r) {
+    if (!(r.controls || []).length) return null;
+    return el({ display: "flex", flexWrap: "wrap", gap: "6px" }, ...r.controls.map(controlChip));
+  }
+
   function actionButton(text, action, primary) {
     const b = el(
       {
@@ -403,17 +497,20 @@
 
   function editBlock(r) {
     const mods = r.mods || [];
-    const editable = mods.some((m) => m.matched);
+    const editable = searchable(r);
     editStatus = el({ minHeight: "16px", paddingTop: "5px", textAlign: "center", fontSize: "12px", color: MUTED }, "");
     return el(
       { display: "flex", flexDirection: "column", gap: "3px", padding: "10px 12px 0" },
+      r.pending && el({ textAlign: "center", color: MUTED, fontSize: "12.5px", paddingBottom: "4px" }, "Pick the mods you want, then press Enter or Search."),
+      nameBar(r),
+      controlsRow(r),
       ...mods.map(editRow),
-      !editable && el({ textAlign: "center", color: MUTED, fontSize: "12.5px" }, "No mods to change for this item."),
-      r.item.corrupted && el({ textAlign: "center", color: "#e0584a", fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "15px" }, "Corrupted"),
+      !mods.some((m) => m.matched) && el({ textAlign: "center", color: MUTED, fontSize: "12.5px" }, "No mods to change for this item."),
+      r.item.corrupted && !(r.corrupted && r.corrupted.available) && el({ textAlign: "center", color: "#e0584a", fontFamily: SERIF, fontVariantCaps: "small-caps", fontSize: "15px" }, "Corrupted"),
       el({ marginTop: "4px", textAlign: "center", fontSize: "12px", color: FAINT, textWrap: "balance" }, r.used.join(", ")),
       el(
         { display: "flex", justifyContent: "center", gap: "8px", marginTop: "6px" },
-        editable && actionButton("Search again", "search", true),
+        editable && actionButton(r.pending ? "Search" : "Search again", "search", true),
         actionButton("Open in trade", "trade", false),
         actionButton("Done", "done", !editable)
       ),
@@ -463,7 +560,9 @@
     );
     out.push(editing ? editBlock(r) : body);
 
-    if (r.listings.length === 0) {
+    if (r.pending) {
+      if (!editing) out.push(rule(), el({ textAlign: "center", color: INK }, "Not searched yet. " + keyName("edit") + " to pick mods."));
+    } else if (r.listings.length === 0) {
       out.push(rule(), el({ textAlign: "center", color: INK }, "No listings found."));
     } else {
       out.push(
@@ -486,11 +585,15 @@
         )
       );
     }
+    if (!r.pending) {
+      out.push(
+        el(
+          { margin: "6px 16px 0", textAlign: "center", fontSize: "11.5px", color: FAINT, textWrap: "balance" },
+          "Results from pathofexile.com/trade · " + r.league + (r.cached ? " · cached" : "")
+        )
+      );
+    }
     out.push(
-      el(
-        { margin: "6px 16px 0", textAlign: "center", fontSize: "11.5px", color: FAINT, textWrap: "balance" },
-        "Results from pathofexile.com/trade · " + r.league
-      ),
       footer(timingText(r.ms, r.tokens === null ? null : captureMs)),
       el(
         { padding: "0 12px 7px", textAlign: "center", fontSize: "11.5px", color: FAINT, fontVariantNumeric: "tabular-nums", textWrap: "balance" },
@@ -530,7 +633,7 @@
     }
     if (generation !== checks) return;
     lastResponse = response;
-    if (response && response.ok && editAfterCheck) enterEditMode();
+    if (response && response.ok && (editAfterCheck || response.result.pending)) enterEditMode();
     else show(renderResult(response));
   }
 
@@ -542,6 +645,7 @@
     }
     editMode = true;
     edits = editsFrom(lastResponse.result.mods || []);
+    options = optionsFrom(lastResponse.result);
     lockedElement = document.pointerLockElement;
     if (lockedElement) document.exitPointerLock();
     show(renderResult(lastResponse, true), true);
@@ -579,6 +683,12 @@
       if (text !== "" && !Number.isFinite(n)) return input.value;
       edits[Number(input.dataset.modBound)].bound = text === "" ? null : n;
     }
+    for (const input of panel.querySelectorAll("[data-control-value]")) {
+      const text = input.value.trim();
+      const n = Number(text);
+      if (text !== "" && !Number.isFinite(n)) return input.value;
+      options.controls[input.dataset.controlValue].value = text === "" ? null : n;
+    }
     return null;
   }
 
@@ -597,7 +707,7 @@
     editStatus.textContent = "Opening the trade site...";
     let response = null;
     try {
-      response = await chrome.runtime.sendMessage({ type: "open-trade", checkId: lastResponse.result.checkId, edits });
+      response = await chrome.runtime.sendMessage({ type: "open-trade", checkId: lastResponse.result.checkId, edits, options });
     } catch (err) {
       response = { ok: false, stage: "extension", message: String(err && err.message ? err.message : err) };
     } finally {
@@ -613,7 +723,7 @@
     editStatus.textContent = response.result.place === "window" ? "Opened in your other browser window." : "Opened in a new tab next to the game.";
   }
   async function searchAgain() {
-    if (searching || !(lastResponse.result.mods || []).some((m) => m.matched)) return;
+    if (searching || !searchable(lastResponse.result)) return;
     const bad = readBounds();
     if (bad !== null) return showBad(bad);
     searching = true;
@@ -622,7 +732,7 @@
     editStatus.textContent = "Searching...";
     let response = null;
     try {
-      response = await chrome.runtime.sendMessage({ type: "search-again", checkId: lastResponse.result.checkId, edits });
+      response = await chrome.runtime.sendMessage({ type: "search-again", checkId: lastResponse.result.checkId, edits, options });
     } catch (err) {
       response = { ok: false, stage: "extension", message: String(err && err.message ? err.message : err) };
     }
@@ -635,6 +745,7 @@
     }
     lastResponse = response;
     edits = editsFrom(response.result.mods || []);
+    options = optionsFrom(response.result);
     rerenderEdit();
   }
 
@@ -651,11 +762,11 @@
   function onPanelPointer(e) {
     if (!editMode || !panel || !panel.contains(e.target)) return;
     e.stopImmediatePropagation();
-    const input = e.target.closest("[data-mod-bound]");
+    const input = e.target.closest("[data-mod-bound], [data-control-value]");
     if (e.type === "contextmenu" || (e.type === "mousedown" && !input)) e.preventDefault();
     if (e.type === "wheel" && input) {
       e.preventDefault();
-      if (searching) return;
+      if (searching || !input.dataset.modBound) return;
       nudge(input, e.deltaY < 0);
       return;
     }
@@ -672,6 +783,19 @@
       rerenderEdit();
       return;
     }
+    const optionToggle = e.target.closest("[data-scope-toggle], [data-corrupted-toggle], [data-control-toggle]");
+    if (optionToggle) {
+      const bad = readBounds();
+      if (bad !== null) return showBad(bad);
+      if (optionToggle.dataset.scopeToggle) options.scope = options.scope === "exact" ? "category" : "exact";
+      else if (optionToggle.dataset.corruptedToggle) options.notCorrupted = !options.notCorrupted;
+      else {
+        const control = options.controls[optionToggle.dataset.controlToggle];
+        control.on = !control.on;
+      }
+      rerenderEdit();
+      return;
+    }
     if (action && action.dataset.action === "search") searchAgain();
     if (action && action.dataset.action === "trade") openInTrade();
   }
@@ -683,7 +807,7 @@
   });
 
   function typingInPanel(e) {
-    return editMode && panel && panel.contains(e.target) && e.target.matches("[data-mod-bound]");
+    return editMode && panel && panel.contains(e.target) && e.target.matches("[data-mod-bound], [data-control-value]");
   }
 
   function plainTyping(e) {

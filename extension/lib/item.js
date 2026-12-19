@@ -51,6 +51,20 @@ export function buildGroupMap(itemsJson) {
   return groups;
 }
 
+const SMALL_WORDS = new Set(["of", "the", "and", "to", "in", "on"]);
+
+export function displayName(text, known) {
+  const clean = String(text || "").trim();
+  const exact = known && known.get(clean.toLowerCase());
+  if (exact) return exact;
+  if (clean !== clean.toUpperCase()) return clean;
+  return clean
+    .toLowerCase()
+    .split(" ")
+    .map((word, i) => (i > 0 && SMALL_WORDS.has(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join(" ");
+}
+
 export function buildNameMap(itemsJson) {
   const names = new Map();
   for (const group of itemsJson.result) {
@@ -106,15 +120,19 @@ export function findExplicitSection(sections, explicitIndex, preferLocal = false
   return null;
 }
 
+const nineTenths = (value) => (value * 9) / 10;
+const elevenTenths = (value) => (value * 11) / 10;
+const roundTenth = (value) => Math.round(value * 10) / 10;
+
 function minFor(value) {
   if (value === null || value <= 0) return null;
-  const min = value * 0.85;
-  return value >= 10 ? Math.floor(min) : Math.floor(min * 10) / 10;
+  const min = nineTenths(value);
+  return value >= 10 ? Math.floor(min + 1e-9) : Math.floor(min * 10 + 1e-9) / 10;
 }
 
 function maxFor(value) {
   if (value === null || value === 0) return null;
-  const max = value * (value > 0 ? 1.15 : 0.85);
+  const max = value > 0 ? elevenTenths(value) : nineTenths(value);
   return Math.abs(value) >= 10 ? Math.ceil(max - 1e-9) : Math.ceil(max * 10 - 1e-9) / 10;
 }
 
@@ -127,49 +145,229 @@ function filterWith(id, kind, bound) {
   return bound === null ? { id } : { id, value: { [kind]: bound } };
 }
 
+function setFilter(filters, group, id, value) {
+  (filters[group] ??= { filters: {} }).filters[id] = value;
+}
+
+const keyOf = (text) => String(text).replace(LOCAL_SUFFIX, "").replace(/^\+/, "").trim().toLowerCase();
 const ELEMENTS = new Set(["fire", "cold", "lightning"]);
-const TOTAL_ELEMENTAL = "pseudo.pseudo_total_elemental_resistance";
 
-function elementalWeight(text) {
-  const t = String(text).toLowerCase().replace(/^[+-]?#%\s*/, "");
-  if (t === "to all elemental resistances") return 3;
-  const m = t.match(/^to (\w+)(?: and (\w+))? resistances?$/);
-  return m ? [m[1], m[2]].filter((e) => ELEMENTS.has(e)).length : 0;
+function resistanceOf(key) {
+  const m = key.match(/^#%\s+to (.+?) resistances?$/);
+  if (!m) return null;
+  if (m[1] === "all elemental") return { elemental: 3, chaos: false };
+  const kinds = m[1].split(" and ");
+  if (!kinds.every((k) => ELEMENTS.has(k) || k === "chaos")) return null;
+  return { elemental: kinds.filter((k) => ELEMENTS.has(k)).length, chaos: kinds.includes("chaos") };
 }
 
-function withElementalTotal(mods, matches, edits) {
-  const weights = matches.map((m) => (m.id ? elementalWeight(m.text) : 0));
-  if (weights.filter((w) => w > 0).length < 2) return mods;
-  const total = matches.reduce((sum, m, i) => sum + weights[i] * (m.value || 0), 0);
-  if (total <= 0) return mods;
-  const edit = edits && edits[mods.length];
-  if (!edits) weights.forEach((w, i) => w > 0 && (mods[i].used = false));
-  mods.push({
-    line: "+" + total + "% total Elemental Resistance",
-    matched: true,
-    used: edit ? edit.on : true,
-    ids: [TOTAL_ELEMENTAL],
-    kind: "min",
-    bound: edit ? edit.bound : minFor(total),
-  });
-  return mods;
+const STRENGTH_KEYS = new Set(["# to strength", "# to all attributes", "# to strength and dexterity", "# to strength and intelligence"]);
+
+const PSEUDO_RULES = [
+  {
+    id: "pseudo.pseudo_total_elemental_resistance",
+    label: (total) => "+" + total + "% total Elemental Resistance",
+    weight: (key) => (resistanceOf(key) || { elemental: 0 }).elemental,
+    on: () => true,
+  },
+  {
+    id: "pseudo.pseudo_total_chaos_resistance",
+    label: (total) => "+" + total + "% total Chaos Resistance",
+    weight: (key) => ((resistanceOf(key) || {}).chaos ? 1 : 0),
+    present: (kinds) => kinds.some((kind) => kind !== "rune"),
+    on: () => true,
+  },
+  {
+    id: "pseudo.pseudo_total_life",
+    label: (total) => "+" + total + " total maximum Life",
+    weight: (key) => (key === "# to maximum life" ? 1 : STRENGTH_KEYS.has(key) ? 2 : 0),
+    covers: (key) => key === "# to maximum life",
+    present: (kinds, keys) => keys.includes("# to maximum life"),
+    on: () => true,
+  },
+  {
+    id: "pseudo.pseudo_increased_movement_speed",
+    label: (total) => total + "% increased Movement Speed",
+    weight: (key) => (key === "#% increased movement speed" ? 1 : 0),
+    on: (kinds) => !(kinds.length === 1 && kinds[0] === "implicit"),
+  },
+];
+
+const REQUIREMENTS = /^requires\b/i;
+const PROPERTY_LINE = /^(quality|physical damage|elemental damage|fire damage|cold damage|lightning damage|chaos damage|critical hit chance|attacks per second|armour|evasion rating|energy shield|block chance|spirit|level|stack size|sockets)\s*:/i;
+
+function hitCount(lines, index, preferLocal) {
+  return lines.filter((line) => matchLine(line, index, preferLocal).id).length;
 }
 
-function modsOf(explicit, edits) {
-  const mods = explicit.matches.map((m, i) => {
-    if (!m.id) return { line: m.line, matched: false, used: false };
-    const { kind, bound } = defaultBound(m.id, m.value);
-    const edit = edits && edits[i];
-    return {
-      line: m.line,
-      matched: true,
-      used: edit ? edit.on : true,
-      ids: m.ids,
-      kind,
-      bound: edit ? edit.bound : bound,
-    };
+function tagSections(sections, stats, explicitIndex, holdsRunes) {
+  return sections.map((lines, i) => {
+    if (i === explicitIndex) return "explicit";
+    if (REQUIREMENTS.test(lines[0])) return "requirements";
+    if (i === 0 || lines.some((line) => PROPERTY_LINE.test(line))) return "properties";
+    if (i > explicitIndex) return "other";
+    const reads = (group) => hitCount(lines, stats.get(group), holdsRunes) * 2 >= lines.length;
+    const implicit = reads("implicit");
+    const rune = reads("rune");
+    if (implicit && rune) return holdsRunes ? "rune" : "implicit";
+    return rune ? "rune" : implicit ? "implicit" : "other";
   });
-  return withElementalTotal(mods, explicit.matches, edits);
+}
+
+function pseudoRows(sources) {
+  const rows = [];
+  const covered = new Set();
+  for (const rule of PSEUDO_RULES) {
+    const parts = sources.map((source) => ({ source, weight: rule.weight(keyOf(source.text)) })).filter((p) => p.weight > 0);
+    if (parts.length === 0) continue;
+    const kinds = parts.map((p) => p.source.kind);
+    if (rule.present && !rule.present(kinds, parts.map((p) => keyOf(p.source.text)))) continue;
+    const total = roundTenth(parts.reduce((sum, p) => sum + p.weight * (p.source.value || 0), 0));
+    if (total <= 0) continue;
+    rows.push({ line: rule.label(total), matched: true, used: rule.on(kinds), ids: [rule.id], kind: "min", bound: minFor(total) });
+    for (const p of parts) {
+      if (p.source.at !== undefined && (!rule.covers || rule.covers(keyOf(p.source.text)))) covered.add(p.source.at);
+    }
+  }
+  return { rows, covered };
+}
+
+function sourcesOf(item, ctx, tags, explicit, preferLocal) {
+  const sources = explicit.matches.flatMap((m, at) => (m.id ? [{ kind: "explicit", text: m.text, value: m.value, at }] : []));
+  item.sections.forEach((lines, i) => {
+    if (tags[i] !== "implicit" && tags[i] !== "rune") return;
+    for (const line of lines) {
+      const m = matchLine(line, ctx.stats.get(tags[i]), preferLocal);
+      if (m.id) sources.push({ kind: tags[i], text: m.text, value: m.value });
+    }
+  });
+  return sources;
+}
+
+const hasLine = (item, word) => (item.sections || []).some((lines) => lines.some((line) => line.trim().toLowerCase() === word));
+const isModifiable = (item) => !item.corrupted && !hasLine(item, "mirrored") && !hasLine(item, "sanctified");
+
+function readProperties(item, tags) {
+  const lines = item.sections.flatMap((section, i) => (tags[i] === "properties" ? section : []));
+  const number = (re) => {
+    const m = lines.map((line) => line.match(re)).find(Boolean);
+    return m ? Number(m[1].replace(/,/g, "")) : null;
+  };
+  const averageDamage = (re) =>
+    lines
+      .filter((line) => re.test(line))
+      .flatMap((line) => [...line.matchAll(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/g)])
+      .reduce((sum, m) => sum + (Number(m[1]) + Number(m[2])) / 2, 0);
+  return {
+    quality: number(/^quality\s*:\s*\+?(\d+)/i) || 0,
+    attacksPerSecond: number(/^attacks per second\s*:\s*(\d+(?:\.\d+)?)/i),
+    physical: averageDamage(/^physical damage\s*:/i),
+    elemental: averageDamage(/^(?:fire|cold|lightning|elemental) damage\s*:/i),
+    armour: number(/^armour\s*:\s*([\d,]+)/i),
+    evasion: number(/^evasion rating\s*:\s*([\d,]+)/i),
+    energyShield: number(/^energy shield\s*:\s*([\d,]+)/i),
+  };
+}
+
+const ARMOUR_KEYS = new Set([
+  "# to armour",
+  "# to evasion rating",
+  "# to maximum energy shield",
+  "#% increased armour",
+  "#% increased evasion rating",
+  "#% increased energy shield",
+  "#% increased armour and evasion",
+  "#% increased armour and energy shield",
+  "#% increased evasion and energy shield",
+  "#% increased armour, evasion and energy shield",
+]);
+const WEAPON_DAMAGE_KEYS = new Set([
+  "adds # to # physical damage",
+  "#% increased physical damage",
+  "adds # to # fire damage",
+  "adds # to # cold damage",
+  "adds # to # lightning damage",
+]);
+const PHYSICAL_CATEGORIES = new Set([
+  "weapon.onesword",
+  "weapon.twosword",
+  "weapon.oneaxe",
+  "weapon.twoaxe",
+  "weapon.onemace",
+  "weapon.twomace",
+  "weapon.bow",
+  "weapon.crossbow",
+  "weapon.warstaff",
+  "weapon.spear",
+  "weapon.flail",
+  "weapon.trap",
+]);
+
+function propertyRow(line, slot, value) {
+  return { line: line + ": " + Math.round(value), matched: true, used: true, slot, kind: "min", bound: minFor(value) };
+}
+
+function weaponRows(properties, scale, category) {
+  const { attacksPerSecond, physical, elemental } = properties;
+  if (!attacksPerSecond || (!physical && !elemental)) return [];
+  const physicalDps = physical * scale * attacksPerSecond;
+  const elementalDps = elemental * attacksPerSecond;
+  const totalDps = physicalDps + elementalDps;
+  const rows = [];
+  if (elemental) {
+    rows.push(propertyRow("Total DPS", ["equipment_filters", "dps"], totalDps));
+    if (elementalDps / totalDps >= 0.15) rows.push(propertyRow("Elemental DPS", ["equipment_filters", "edps"], elementalDps));
+  }
+  if (physical && physicalDps / totalDps >= 0.67) {
+    const row = propertyRow("Physical DPS", ["equipment_filters", "pdps"], physicalDps);
+    row.used = PHYSICAL_CATEGORIES.has(category);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function armourRows(properties, scale) {
+  return [
+    ["Armour", "ar", properties.armour],
+    ["Evasion Rating", "ev", properties.evasion],
+    ["Energy Shield", "es", properties.energyShield],
+  ]
+    .filter(([, , value]) => value)
+    .map(([label, id, value]) => propertyRow(label, ["equipment_filters", id], value * scale));
+}
+
+function propertyRows(item, tags, matches) {
+  const category = String(item.category || "");
+  const isWeapon = category.startsWith("weapon.");
+  const isArmour = category.startsWith("armour.");
+  if (!isWeapon && !isArmour) return { rows: [], covered: new Set() };
+  const properties = readProperties(item, tags);
+  const quality = isModifiable(item) ? Math.max(20, properties.quality) : properties.quality;
+  const scale = (1 + quality / 100) / (1 + properties.quality / 100);
+  const rows = isWeapon ? weaponRows(properties, scale, category) : armourRows(properties, scale);
+  const keys = isWeapon ? WEAPON_DAMAGE_KEYS : ARMOUR_KEYS;
+  const covered = new Set();
+  if (rows.length > 0) matches.forEach((m, i) => m.id && keys.has(keyOf(m.text)) && covered.add(i));
+  return { rows, covered };
+}
+
+function explicitRow(m) {
+  if (!m.id) return { line: m.line, matched: false, used: false };
+  const { kind, bound } = defaultBound(m.id, m.value);
+  return { line: m.line, matched: true, used: false, ids: m.ids, kind, bound };
+}
+
+function rareRows(item, ctx, explicit, preferLocal) {
+  const tags = tagSections(item.sections, ctx.stats, explicit.index, preferLocal);
+  const pseudo = pseudoRows(sourcesOf(item, ctx, tags, explicit, preferLocal));
+  const properties = propertyRows(item, tags, explicit.matches);
+  const left = explicit.matches.flatMap((m, i) => (pseudo.covered.has(i) || properties.covered.has(i) ? [] : [explicitRow(m)]));
+  return [...properties.rows, ...pseudo.rows, ...left];
+}
+
+function withEdits(rows, edits) {
+  if (!edits) return rows;
+  return rows.map((row, i) => (row.matched && edits[i] ? { ...row, used: edits[i].on, bound: edits[i].bound } : row));
 }
 
 function prefersLocal(item, ctx) {
@@ -188,60 +386,152 @@ function statGroups(picked) {
   return groups;
 }
 
-function pickedText(count) {
-  if (count === 0) return "no mods, base type only";
-  return count === 1 ? "1 mod you picked" : count + " mods you picked, all required";
+function pickedText(count, scope) {
+  if (count === 0) return "no filters, " + scope + " only";
+  return count + (count === 1 ? " filter" : " filters") + " on, all required";
 }
 
-function listingFilters(item, rarity, used) {
-  const filters = { trade_filters: { filters: { collapse: { option: "true" } } } };
-  if (["normal", "magic", "rare", "unique"].includes(rarity) && !item.corrupted) {
-    filters.misc_filters = { filters: { corrupted: { option: "false" } } };
+function listingFilters(item, rarity, filters, used, notCorrupted) {
+  const equipment = ["normal", "magic", "rare"].includes(rarity);
+  if (["normal", "magic", "rare", "unique"].includes(rarity) && notCorrupted) {
+    setFilter(filters, "misc_filters", "corrupted", { option: "false" });
     used.push("not corrupted");
   }
-  return filters;
+  if (equipment && !hasLine(item, "mirrored")) {
+    setFilter(filters, "misc_filters", "mirrored", { option: "false" });
+    used.push("not mirrored");
+  }
+  if (equipment && !item.corrupted && !hasLine(item, "sanctified")) {
+    setFilter(filters, "misc_filters", "sanctified", { option: "false" });
+    used.push("not sanctified");
+  }
 }
 
-export function buildQuery(item, ctx, edits = null) {
+function readLevelQualitySockets(item) {
+  const lines = (item.sections || []).flat();
+  const number = (re) => {
+    const m = lines.map((line) => line.match(re)).find(Boolean);
+    return m ? Number(m[1]) : 0;
+  };
+  const sockets = lines.map((line) => line.match(/^sockets\s*:\s*(.+)$/i)).find(Boolean);
+  return {
+    level: number(/^level\s*:\s*(\d+)/i),
+    quality: number(/^quality\s*:\s*\+?(\d+)/i),
+    sockets: !sockets ? 0 : /^\d+$/.test(sockets[1].trim()) ? Number(sockets[1]) : sockets[1].replace(/[\s-]/g, "").length,
+  };
+}
+
+const CONTROL_NAMES = { runes: "rune sockets", ilvl: "item level", gemLevel: "level", gemSockets: "sockets", quality: "quality" };
+const CONTROL_KEYS = Object.keys(CONTROL_NAMES);
+export { CONTROL_KEYS };
+
+function qualityOn(item, rarity, quality) {
+  if (rarity === "gem") return quality >= 16;
+  if (item.category === "flask.charm") return quality >= 10;
+  return rarity !== "rare" && quality > 20;
+}
+
+function controlRows(item, rarity, overrides) {
+  const { level, quality, sockets } = readLevelQualitySockets(item);
+  const equipment = ["normal", "magic", "rare", "unique"].includes(rarity);
+  const runes = Number(item.rune_sockets) || 0;
+  const rows = [];
+  const add = (key, label, value, on, slot) => {
+    if (!(value > 0)) return;
+    const edit = overrides && overrides[key];
+    rows.push({ key, label, slot, on: edit ? edit.on : on, value: edit ? edit.value : value });
+  };
+  if (equipment) add("runes", "Rune Sockets", runes, false, ["equipment_filters", "rune_sockets"]);
+  if (equipment) add("ilvl", "Item Level", Number(item.item_level) || 0, false, ["type_filters", "ilvl"]);
+  if (rarity === "gem") {
+    add("gemLevel", "Level", level, level >= 19, ["misc_filters", "gem_level"]);
+    add("gemSockets", "Sockets", sockets, sockets >= 3, ["misc_filters", "gem_sockets"]);
+  }
+  if (equipment || rarity === "gem") add("quality", "Quality", quality, qualityOn(item, rarity, quality), ["type_filters", "quality"]);
+  return rows;
+}
+
+function applyControls(rows, filters) {
+  for (const row of rows) {
+    if (row.on && Number.isFinite(row.value)) setFilter(filters, row.slot[0], row.slot[1], { min: row.value });
+  }
+}
+
+const onCount = (rows) => rows.filter((row) => row.on && Number.isFinite(row.value)).length;
+const controlTexts = (rows) =>
+  rows.filter((row) => row.on && Number.isFinite(row.value)).map((row) => CONTROL_NAMES[row.key] + " " + row.value + "+");
+
+export function buildQuery(item, ctx, edits = null, options = null) {
   const query = { status: { option: ctx.status || "securable" } };
   const used = [];
+  const filters = { trade_filters: { filters: { collapse: { option: "true" } } } };
   const rarity = String(item.rarity || "").toLowerCase();
   const base = String(item.base_type || "").trim();
   const name = String(item.name || "").trim();
   const knownBase = ctx.types.get(base.toLowerCase());
+  const categoryKnown = ctx.categories.has(item.category);
+  const notCorrupted = options && typeof options.notCorrupted === "boolean" ? options.notCorrupted : !item.corrupted;
+  const corruptible = ["normal", "magic", "rare", "unique"].includes(rarity);
+  const controls = controlRows(item, rarity, options && options.controls);
+  let deferred = false;
+  let scope = { available: false, exact: true, exactLabel: "", categoryLabel: "" };
   const finish = (explicit, mods = []) => {
-    query.filters = { ...query.filters, ...listingFilters(item, rarity, used) };
-    return { body: { query, sort: { price: "asc" } }, used, explicit, mods };
+    listingFilters(item, rarity, filters, used, notCorrupted);
+    applyControls(controls, filters);
+    query.filters = filters;
+    return {
+      body: { query, sort: { price: "asc" } },
+      used,
+      explicit,
+      mods,
+      deferred,
+      controls,
+      scope,
+      corrupted: { available: corruptible, not: notCorrupted },
+    };
   };
 
   if (rarity === "unique" && name) {
-    query.name = ctx.names.get(name.toLowerCase()) || name;
-    if (knownBase) query.type = knownBase;
-    used.push("unique " + name);
+    const exact = !(options && options.scope === "category" && categoryKnown);
+    scope = { available: categoryKnown, exact, exactLabel: displayName(name, ctx.names), categoryLabel: ctx.categories.get(item.category) || "" };
+    if (exact) {
+      query.name = ctx.names.get(name.toLowerCase()) || name;
+      if (knownBase) query.type = knownBase;
+      used.push("unique " + displayName(name, ctx.names));
+    } else {
+      setFilter(filters, "type_filters", "category", { option: item.category });
+      setFilter(filters, "type_filters", "rarity", { option: "unique" });
+      used.push(scope.categoryLabel, "unique");
+    }
+    used.push(...controlTexts(controls));
     return finish(null);
   }
 
   if (rarity === "rare" || rarity === "magic") {
-    const explicit = findExplicitSection(item.sections || [], ctx.stats.get("explicit"), prefersLocal(item, ctx));
-    if (explicit && explicit.matches.some((m) => m.id)) {
-      const mods = modsOf(explicit, edits);
+    const local = prefersLocal(item, ctx);
+    const explicit = findExplicitSection(item.sections || [], ctx.stats.get("explicit"), local);
+    const rows = explicit ? rareRows(item, ctx, explicit, local) : [];
+    if (rows.some((m) => m.matched)) {
+      const mods = withEdits(rows, edits);
       const picked = mods.filter((m) => m.used);
-      const groups = statGroups(picked);
+      const groups = statGroups(picked.filter((m) => m.ids));
       if (groups.length > 0) query.stats = groups;
-      const typeFilters = { rarity: { option: "nonunique" } };
-      if (ctx.categories.has(item.category)) {
-        typeFilters.category = { option: item.category };
-        used.push(ctx.categories.get(item.category));
+      for (const m of picked) if (m.slot && m.bound !== null) setFilter(filters, m.slot[0], m.slot[1], { [m.kind]: m.bound });
+      setFilter(filters, "type_filters", "rarity", { option: "nonunique" });
+      const relaxable = categoryKnown && Boolean(knownBase);
+      const exact = relaxable && Boolean(options && options.scope === "exact");
+      scope = { available: relaxable, exact, exactLabel: knownBase || base, categoryLabel: ctx.categories.get(item.category) || "" };
+      let place = "base type";
+      if (categoryKnown && !exact) {
+        setFilter(filters, "type_filters", "category", { option: item.category });
+        used.push(scope.categoryLabel);
+        place = "category";
       } else if (knownBase) {
         query.type = knownBase;
         used.push(knownBase);
       }
-      query.filters = { type_filters: { filters: typeFilters } };
-      used.push(
-        edits
-          ? pickedText(picked.length)
-          : (picked.length === 1 ? "1 mod" : "all " + picked.length + " mods") + " at 85%+ of yours"
-      );
+      used.push(pickedText(picked.length + onCount(controls), place));
+      deferred = categoryKnown && item.category !== "flask.charm";
       return finish(explicit, mods);
     }
   }
@@ -249,7 +539,7 @@ export function buildQuery(item, ctx, edits = null) {
   const type = knownBase || ctx.types.get(name.toLowerCase());
   if (!type) throw new StageError("match", "Unknown item: " + (name || base || "nothing read"));
   query.type = type;
-  used.push(type);
+  used.push(type, ...controlTexts(controls));
   return finish(null);
 }
 

@@ -1,6 +1,7 @@
-import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap, summarizeListings, ageText, StageError } from "./lib/item.js";
+import { buildQuery, displayName, CONTROL_KEYS, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap, summarizeListings, ageText, StageError } from "./lib/item.js";
 import { readTooltip, DEFAULT_MODEL, chosenModel } from "./lib/gemini.js";
 import { loadTradeData, categoryMap, searchAndFetch, defaultLeague, createBudget } from "./lib/trade.js";
+import { cacheKey, createSearchCache } from "./lib/cache.js";
 import { loadRates, estimatePrice, inDivine } from "./lib/price.js";
 
 const VERSION = chrome.runtime.getManifest().version;
@@ -8,6 +9,7 @@ const LISTINGS_SHOWN = 10;
 const TRADE_SEARCH_PAGE = "https://www.pathofexile.com/trade2/search/poe2/";
 const STATUS_LABELS = { securable: "instant buyout", available: "instant buyout or online", any: "any status" };
 const budget = createBudget(chrome.storage.session);
+const searchCache = createSearchCache(chrome.storage.session);
 let derived = null;
 
 function deriveContext(data) {
@@ -63,15 +65,60 @@ async function tradeContext(settings, ms) {
   return { ctx, league, status };
 }
 
-async function search({ item, ctx, league, status, rates, edits, ms, started, tokens }) {
-  const { body, used, mods } = buildQuery(item, { ...ctx, status }, edits);
+function itemSummary(item, ctx) {
+  return { name: displayName(item.name, ctx.names), base: displayName(item.base_type, ctx.types), rarity: item.rarity, corrupted: !!item.corrupted };
+}
+
+function queryView({ controls, scope, corrupted }) {
+  return {
+    controls: controls.map(({ key, label, on, value }) => ({ key, label, on, value })),
+    scope,
+    corrupted,
+  };
+}
+
+function modRows(mods) {
+  return mods.map(({ line, matched, used: on, kind, bound }) => ({ line, matched, used: on, kind, bound }));
+}
+
+async function tradeResult({ league, body }) {
+  const key = cacheKey(league, body);
+  const cached = await searchCache.get(key);
+  if (cached) return { ...cached, ms: {}, cached: true };
   const result = await tradeCall(() => searchAndFetch({ league, body, limit: LISTINGS_SHOWN, budget }));
+  const stored = {
+    total: result.total,
+    listings: result.listings ? summarizeListings(result.listings, LISTINGS_SHOWN) : [],
+    ms: result.ms,
+  };
+  await searchCache.set(key, stored);
+  return { ...stored, cached: false };
+}
+
+async function search({ item, ctx, league, status, rates, edits, options, userSearch, ms, started, tokens }) {
+  const query = buildQuery(item, { ...ctx, status }, edits, options);
+  const { body, used, mods, deferred } = query;
+  if (deferred && !userSearch) {
+    ms.total = Date.now() - started;
+    return {
+      item: itemSummary(item, ctx),
+      league,
+      used: [...used, STATUS_LABELS[status]],
+      pending: true,
+      total: 0,
+      listings: [],
+      estimate: null,
+      mods: modRows(mods),
+      ...queryView(query),
+      tokens,
+      ms,
+    };
+  }
+  const result = await tradeResult({ league, body });
   Object.assign(ms, result.ms);
   const ratesNow = await timed(ms, "rates", () => rates);
   const now = Date.now();
-  const listings = result.listings
-    ? summarizeListings(result.listings, LISTINGS_SHOWN).map((l) => ({ ...l, age: ageText(l.indexed, now) }))
-    : [];
+  const listings = result.listings.map((l) => ({ ...l, age: ageText(l.indexed, now) }));
   const estimate = estimatePrice(listings, ratesNow, result.total);
   if (estimate && estimate.mode === "converted") {
     const perUnit = estimate.unit === "divine" ? 1 : ratesNow.exaltedPerDivine;
@@ -83,13 +130,16 @@ async function search({ item, ctx, league, status, rates, edits, ms, started, to
   }
   ms.total = now - started;
   return {
-    item: { name: item.name, base: item.base_type, rarity: item.rarity, corrupted: !!item.corrupted },
+    item: itemSummary(item, ctx),
     league,
     used: [...used, STATUS_LABELS[status]],
+    pending: false,
+    cached: result.cached,
     total: result.total,
     listings,
     estimate,
-    mods: mods.map(({ line, matched, used: on, kind, bound }) => ({ line, matched, used: on, kind, bound })),
+    mods: modRows(mods),
+    ...queryView(query),
     tokens,
     ms,
   };
@@ -116,7 +166,7 @@ async function runCheck(jpegBase64) {
   const checkId = crypto.randomUUID();
   await chrome.storage.session.set({ lastItem: { checkId, item } });
   const tokens = usage ? (usage.promptTokenCount || 0) + (usage.candidatesTokenCount || 0) : null;
-  return { ...(await search({ item, ctx, league, status, rates, edits: null, ms, started, tokens })), checkId };
+  return { ...(await search({ item, ctx, league, status, rates, edits: null, options: null, userSearch: false, ms, started, tokens })), checkId };
 }
 
 function cleanEdits(edits) {
@@ -127,6 +177,20 @@ function cleanEdits(edits) {
   }));
 }
 
+function cleanOptions(options) {
+  if (!options || typeof options !== "object") return null;
+  const controls = {};
+  for (const key of CONTROL_KEYS) {
+    const c = options.controls && options.controls[key];
+    if (c) controls[key] = { on: c.on === true, value: Number.isFinite(c.value) ? c.value : null };
+  }
+  return {
+    scope: options.scope === "exact" || options.scope === "category" ? options.scope : undefined,
+    notCorrupted: typeof options.notCorrupted === "boolean" ? options.notCorrupted : undefined,
+    controls,
+  };
+}
+
 async function lastItemFor(checkId) {
   const { lastItem } = await chrome.storage.session.get("lastItem");
   if (!lastItem || lastItem.checkId !== checkId) {
@@ -134,22 +198,23 @@ async function lastItemFor(checkId) {
   }
   return lastItem;
 }
-async function runEdited(checkId, edits) {
+async function runEdited(checkId, edits, options) {
   const started = Date.now();
   const ms = {};
   const lastItem = await lastItemFor(checkId);
-  const settings = await prepare();
+  await assertNotBlocked();
+  const settings = await chrome.storage.local.get(["league", "status"]);
   const { ctx, league, status } = await tradeContext(settings, ms);
   const rates = loadRates({ league, storage: chrome.storage.local });
-  const result = await search({ item: lastItem.item, ctx, league, status, rates, edits: cleanEdits(edits), ms, started, tokens: null });
+  const result = await search({ item: lastItem.item, ctx, league, status, rates, edits: cleanEdits(edits), options: cleanOptions(options), userSearch: true, ms, started, tokens: null });
   return { ...result, checkId };
 }
 
-async function openTrade(checkId, edits, tab) {
+async function openTrade(checkId, edits, options, tab) {
   const lastItem = await lastItemFor(checkId);
   const settings = await chrome.storage.local.get(["league", "status"]);
   const { ctx, league, status } = await tradeContext(settings, {});
-  const { body } = buildQuery(lastItem.item, { ...ctx, status }, cleanEdits(edits));
+  const { body } = buildQuery(lastItem.item, { ...ctx, status }, cleanEdits(edits), cleanOptions(options));
   const url = TRADE_SEARCH_PAGE + encodeURIComponent(league) + "?q=" + encodeURIComponent(JSON.stringify(body));
   const other = (await chrome.windows.getAll({ windowTypes: ["normal"] })).find((w) => w.id !== tab.windowId && w.state !== "minimized" && w.incognito === tab.incognito);
   if (other) {
@@ -161,8 +226,8 @@ async function openTrade(checkId, edits, tab) {
 }
 const HANDLERS = {
   "price-check": (message) => runCheck(message.jpegBase64),
-  "search-again": (message) => runEdited(message.checkId, message.edits),
-  "open-trade": (message, sender) => openTrade(message.checkId, message.edits, sender.tab),
+  "search-again": (message) => runEdited(message.checkId, message.edits, message.options),
+  "open-trade": (message, sender) => openTrade(message.checkId, message.edits, message.options, sender.tab),
 };
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

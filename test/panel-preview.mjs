@@ -35,6 +35,21 @@ const ringQuery = buildQuery({
 }, ctx);
 const uniqueQuery = buildQuery({ rarity: "unique", name: "Agnar", base_type: "Vampiric Longsword", sections: [] }, ctx);
 
+const view = ({ controls, scope, corrupted }) => ({
+  controls: controls.map(({ key, label, on, value }) => ({ key, label, on, value })),
+  scope,
+  corrupted,
+});
+const bodyQuery = buildQuery({
+  rarity: "rare",
+  name: "Doom Shell",
+  base_type: "Vaal Cuirass",
+  category: "armour.chest",
+  item_level: 82,
+  corrupted: true,
+  rune_sockets: 2,
+  sections: [["Quality: +20%"], ["+128 to maximum Energy Shield", "+41% to Cold Resistance"]],
+}, ctx);
 const stressMods = [
   { line: "+128 to maximum Energy Shield", matched: true, used: true, kind: "min", bound: 108 },
   { line: "112% increased Evasion Rating and Energy Shield", matched: true, used: true, kind: "min", bound: 95 },
@@ -51,13 +66,16 @@ const ok = (result) => {
     for (const l of result.listings) l.converted = inDivine(l.amount, l.currency, rates) * perUnit;
   }
   const total = result.ms;
-  const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
+  const ms = result.pending
+    ? { data: 40, gemini: Math.round(total * 0.8), rates: 0 }
+    : { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.6.3", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.7.0", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({
     item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },
+    ...view(rareQuery),
     league: "Conquerors of Wraeclast",
     used: rareQuery.used,
     total: 3,
@@ -91,7 +109,9 @@ const cases = {
   }),
   mixed: ok({
     item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },
+    ...view(rareQuery),
     league: "Conquerors of Wraeclast",
+    cached: true,
     used: rareQuery.used,
     total: 1284,
     listings: [
@@ -108,7 +128,7 @@ const cases = {
   stress: ok({
     item: { name: "Dread Ruin", base: "Expert Feathered Robe of the Underground Wilderness", rarity: "rare", corrupted: true },
     league: "HC Conquerors of Wraeclast",
-    used: ["Body Armour", "all 6 mods at 85%+ of yours"],
+    used: ["Body Armour", "4 filters on, all required", "not corrupted"],
     total: 10000,
     listings: [
       { amount: 1250, currency: "exalted", age: "3m" },
@@ -136,6 +156,7 @@ const cases = {
   }),
   ring: ok({
     item: { name: "Woe Loop", base: "Ruby Ring", rarity: "rare", corrupted: false },
+    ...view(ringQuery),
     league: "Conquerors of Wraeclast",
     used: ringQuery.used,
     total: 41,
@@ -149,6 +170,43 @@ const cases = {
     tokens: 1620,
     ms: 4100,
   }),
+  pending: ok({
+    item: { name: "Spirit Fang", base: "Holy Longsword", rarity: "rare", corrupted: false },
+    ...view(rareQuery),
+    league: "Conquerors of Wraeclast",
+    pending: true,
+    used: rareQuery.used,
+    total: 0,
+    listings: [],
+    mods: rareMods,
+    tokens: 1985,
+    ms: 2400,
+  }),
+  pendingring: ok({
+    item: { name: "Woe Loop", base: "Ruby Ring", rarity: "rare", corrupted: false },
+    ...view(ringQuery),
+    league: "Conquerors of Wraeclast",
+    pending: true,
+    used: ringQuery.used,
+    total: 0,
+    listings: [],
+    mods: ringQuery.mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound })),
+    tokens: 1620,
+    ms: 2100,
+  }),
+  pendingbody: ok({
+    item: { name: "Doom Shell", base: "Vaal Cuirass", rarity: "rare", corrupted: true },
+    league: "Conquerors of Wraeclast",
+    ...view(bodyQuery),
+    pending: true,
+    used: bodyQuery.used,
+    total: 0,
+    listings: [],
+    mods: bodyQuery.mods.map(({ line, matched, used, kind, bound }) => ({ line, matched, used, kind, bound })),
+    tokens: 1700,
+    ms: 2200,
+  }),
+  editbody: "pendingbody",
   edit: "stress",
   editring: "ring",
   editrare: "rare",
@@ -188,7 +246,7 @@ function fire() {
   if (editing) setTimeout(() => dispatchEvent(new KeyboardEvent("keydown", { code: "F9", key: "F9", altKey: true, bubbles: true })), 100);
   setTimeout(() => {
     const p = document.querySelector("[popover]");
-    const m = p ? { open: p.matches(":popover-open"), width: p.offsetWidth, height: p.offsetHeight, clipped: p.scrollHeight > p.clientHeight, clippedX: [p, ...p.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth + 1), e2eReading: p.textContent.startsWith("Reading item"), e2eResult: /Spirit Fang/.test(p.textContent) && /\\d listed|No listings found/.test(p.textContent) && !/Price check failed/.test(p.textContent), animations: document.getAnimations().map((a) => a.playState), text: p.textContent.slice(0, 60) } : { panel: "missing" };
+    const m = p ? { open: p.matches(":popover-open"), width: p.offsetWidth, height: p.offsetHeight, clipped: p.scrollHeight > p.clientHeight, clippedX: [p, ...p.querySelectorAll("*")].some((n) => n.scrollWidth > n.clientWidth + 1), e2eReading: p.textContent.startsWith("Reading item"), e2ePending: /Pick the mods you want/.test(p.textContent) && !/\\d listed/.test(p.textContent), e2eResult: /Spirit Fang/.test(p.textContent) && /\\d listed|No listings found/.test(p.textContent) && !/Price check failed/.test(p.textContent), animations: document.getAnimations().map((a) => a.playState), text: p.textContent.slice(0, 60) } : { panel: "missing" };
     document.getElementById("metrics").textContent = JSON.stringify(m);
     console.info("preview metrics " + JSON.stringify(m));
   }, 300);

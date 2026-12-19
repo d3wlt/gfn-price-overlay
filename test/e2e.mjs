@@ -156,11 +156,17 @@ try {
   }
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   check(
-    "panel shows a result, not an error",
-    "Spirit Fang ... N listed",
-    /Spirit Fang/.test(text) && /\d listed|No listings found/.test(text) && !/Price check failed/.test(text),
+    "F9 on a rare lands in the edit view with the hint and a Search button, and shows no search result",
+    "Spirit Fang, Pick the mods you want, Search, no listed",
+    /Spirit Fang/.test(text) && /Pick the mods you want, then press Enter or Search/.test(text) && /Search/.test(text) && !/Search again/.test(text) && !/\d listed|No listings found|Results from/.test(text) && !/Price check failed/.test(text),
     text.slice(0, 300) + " (" + seconds + " s)"
   );
+  const searchHits = await send(
+    "Runtime.evaluate",
+    { expression: "chrome.storage.session.get('tradeBudget').then((o) => (((o.tradeBudget || {}).search || {}).hits || []).length)", awaitPromise: true, returnByValue: true },
+    sw
+  );
+  check("F9 on a rare spends no trade search budget", "0", searchHits.result.value === 0, String(searchHits.result.value));
   const open = await evaluate("document.querySelector('[popover]').matches(':popover-open')");
   check("panel is in the top layer", "true", open === true, String(open));
   const stillFs = await evaluate("document.fullscreenElement && document.fullscreenElement.id");
@@ -200,7 +206,7 @@ try {
   await clickAt("[data-mod-toggle='" + lastToggle + "']");
   await sleep(300);
   const dimmed = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity");
-  check("a click on a mod turns it off", "0.55", dimmed === "0.55", dimmed);
+  check("a click on a mod that is off by default turns it on", "1", dimmed === "1", dimmed);
 
   const firstBound = await evaluate("document.querySelector('[data-mod-bound]').dataset.modBound");
   const input = "[data-mod-bound='" + firstBound + "']";
@@ -221,10 +227,10 @@ try {
     edited = await evaluate(popover + ".textContent");
     if (!edited.includes("Searching...")) break;
   }
-  const editedOk = /mods? you picked/.test(edited) && /\d listed|No listings found/.test(edited) && !/Search failed|Gemini \d/.test(edited);
-  check("Enter searches again with the edits and without Gemini", "N mods you picked ... listed, no Gemini timing", editedOk, edited.slice(0, 260) + " (" + ((Date.now() - searchStarted) / 1000).toFixed(1) + " s)");
+  const editedOk = /\d+ filters? on, all required/.test(edited) && /\d listed|No listings found/.test(edited) && !/Search failed|Gemini \d/.test(edited);
+  check("the first Enter runs the search with the edits and without Gemini", "N filters on ... listed, no Gemini timing", editedOk, edited.slice(0, 260) + " (" + ((Date.now() - searchStarted) / 1000).toFixed(1) + " s)");
   const stillOff = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity + ' | ' + document.querySelector(" + JSON.stringify(input) + ").value");
-  check("the new result keeps the edits", "0.55 | 1", stillOff === "0.55 | 1", stillOff);
+  check("the new result keeps the edits", "1 | 1", stillOff === "1 | 1", stillOff);
   await clickAt("[data-mod-toggle='" + lastToggle + "']");
   await sleep(300);
   const enterStarted = Date.now();
@@ -237,7 +243,7 @@ try {
     if (!afterToggle.includes("Searching...")) break;
   }
   const enterKeys = await evaluate("window.gameKeys.join(',') || 'none'");
-  check("Enter after a toggle searches with the mod back on and never reaches the game", "6 mods you picked | none", /6 mods you picked/.test(afterToggle) + " | " + enterKeys === "true | none", (afterToggle.match(/\d+ mods? you picked[^,]*/) || ["no picked line"])[0] + " | " + enterKeys);
+  check("Enter after a toggle searches with the mod off and never reaches the game", "2 filters on | none", /2 filters on, all required/.test(afterToggle) + " | " + enterKeys === "true | none", (afterToggle.match(/\d+ filters? on[^,]*/) || ["no filters line"])[0] + " | " + enterKeys);
   const clicks = await evaluate("window.gameClicks + ' | lock ' + String(document.pointerLockElement && document.pointerLockElement.id)");
   check("clicks in edit mode never reach the game", "0 | lock null", clicks === "0 | lock null", clicks);
 
@@ -246,10 +252,54 @@ try {
   const letterKeys = await evaluate("window.gameKeys.join(',') || 'none'");
   check("a letter key in edit mode with no field focused never reaches the game", "none", letterKeys === "none", letterKeys);
 
+  const scopeText = () => evaluate("document.querySelector('[data-scope-toggle]').textContent");
+  const scopeBefore = await scopeText();
+  await clickAt("[data-scope-toggle]");
+  await sleep(300);
+  const scopeExact = await scopeText();
+  await clickAt("[data-scope-toggle]");
+  await sleep(300);
+  const scopeBack = await scopeText();
+  const scopeFlow = [scopeBefore, scopeExact, scopeBack].join(" -> ");
+  check("a click on the name bar switches between the category and the base type", "Category: Two-Handed Sword -> Holy Longsword -> Category: Two-Handed Sword", scopeFlow === "Category: Two-Handed Sword -> Holy Longsword -> Category: Two-Handed Sword", scopeFlow);
+
+  const corruptedText = () => evaluate("document.querySelector('[data-corrupted-toggle]').textContent");
+  const corruptedFlow = [await corruptedText()];
+  await clickAt("[data-corrupted-toggle]");
+  await sleep(300);
+  corruptedFlow.push(await corruptedText());
+  await clickAt("[data-corrupted-toggle]");
+  await sleep(300);
+  corruptedFlow.push(await corruptedText());
+  check("a click on the corrupted chip switches it and back", "Not Corrupted -> Corrupted -> Not Corrupted", corruptedFlow.join(" -> ") === "Not Corrupted -> Corrupted -> Not Corrupted", corruptedFlow.join(" -> "));
+
+  const controlKey = await evaluate("document.querySelector('[data-control-toggle]').dataset.controlToggle");
+  const controlInput = "[data-control-value='" + controlKey + "']";
+  const controlOpacity = () => evaluate("document.querySelector(" + JSON.stringify(controlInput) + ").style.opacity");
+  const controlFlow = [await controlOpacity()];
+  await clickAt("[data-control-toggle='" + controlKey + "']");
+  await sleep(300);
+  controlFlow.push(await controlOpacity());
+  await clickAt("[data-control-toggle='" + controlKey + "']");
+  await sleep(300);
+  controlFlow.push(await controlOpacity());
+  const flipped = controlFlow[0] === controlFlow[2] && ["1", "0.55"].includes(controlFlow[0]) && ["1", "0.55"].includes(controlFlow[1]) && controlFlow[0] !== controlFlow[1];
+  check("a click on a filter chip label switches it and back (" + controlKey + ")", "a -> b -> a with on 1 and off 0.55", flipped, controlFlow.join(" -> "));
+
+  const controlBefore = await evaluate("document.querySelector(" + JSON.stringify(controlInput) + ").value");
+  await clickAt(controlInput);
+  await evaluate("document.querySelector(" + JSON.stringify(controlInput) + ").select()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "7", code: "Digit7", text: "7", windowsVirtualKeyCode: 55, nativeVirtualKeyCode: 55 }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "7", code: "Digit7", windowsVirtualKeyCode: 55, nativeVirtualKeyCode: 55 }, s);
+  await sleep(200);
+  const controlTyped = await evaluate("document.querySelector(" + JSON.stringify(controlInput) + ").value + ' | game keys ' + (window.gameKeys.join(',') || 'none') + ' | clicks ' + window.gameClicks");
+  check("typing in a filter chip fills it and the game gets no key or click", "7 | game keys none | clicks 0", controlTyped === "7 | game keys none | clicks 0", controlTyped);
+  await evaluate("document.querySelector(" + JSON.stringify(controlInput) + ").value = " + JSON.stringify(controlBefore));
+
   const tradeTabs = async () => (await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page" && t.url.includes("/trade2/search/poe2/"));
   const filterCount = (url) => {
     const q = JSON.parse(new URL(url).searchParams.get("q"));
-    return q.query.stats.reduce((n, g) => n + g.filters.length, 0);
+    return (q.query.stats || []).reduce((n, g) => n + g.filters.length, 0);
   };
   const inTab = async (session, expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, session)).result.value;
   const optionsActiveBefore = await inTab(sw, "chrome.tabs.getCurrent().then((t) => t.active)");
@@ -267,9 +317,9 @@ try {
   const newest = tabs.find((t) => !firstTabs.some((f) => f.targetId === t.targetId));
   const firstUrl = firstTabs.length === 1 ? firstTabs[0].url : "";
   const opened = firstUrl && newest
-    ? [firstUrl.includes('"min":1') || firstUrl.includes('"max":1') || decodeURIComponent(firstUrl).includes('"min":1') || decodeURIComponent(firstUrl).includes('"max":1'), filterCount(newest.url) > filterCount(firstUrl)].join(" | ")
+    ? [firstUrl.includes('"min":1') || firstUrl.includes('"max":1') || decodeURIComponent(firstUrl).includes('"min":1') || decodeURIComponent(firstUrl).includes('"max":1'), filterCount(newest.url) < filterCount(firstUrl)].join(" | ")
     : "tabs " + firstTabs.length + " then " + tabs.length;
-  check("Open in trade opens one tab per click burst with the on-screen filters (typed bound, mod off then on)", "true | true", opened === "true | true", opened);
+  check("Open in trade opens one tab per click burst with the on-screen filters (typed bound, mod on then off)", "true | true", opened === "true | true", opened);
   const windowOf = async (id) => (await send("Browser.getWindowForTarget", { targetId: id })).windowId;
   const gameWindow = await windowOf(targetId);
   const otherWindow = await windowOf(optionsTarget);
@@ -280,6 +330,7 @@ try {
   console.log("trade link: " + decodeURIComponent(firstUrl).slice(0, 400));
   for (const t of tabs) await send("Target.closeTarget", { targetId: t.targetId });
   await sleep(1000);
+  await clickAt("[data-mod-toggle='0']");
 
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", text: "\r", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }, s);
@@ -298,7 +349,7 @@ try {
   await clickAt("[data-mod-toggle='" + lastToggle + "']");
   await sleep(300);
   const reentered = await evaluate("document.querySelector(\"[data-mod-bound='" + lastToggle + "']\").style.opacity");
-  check("edit mode answers clicks again after a cancelled search", "0.55", reentered === "0.55", reentered);
+  check("edit mode answers clicks again after a cancelled search", "1", reentered === "1", reentered);
 
   await clickAt("[data-action='done']");
   await sleep(500);
@@ -334,7 +385,10 @@ try {
   for (const t of minTabs) await send("Target.closeTarget", { targetId: t.targetId });
 
   const pages = (await send("Target.getTargets")).targetInfos.filter((t) => t.type === "page");
-  for (const t of pages) if ((await windowOf(t.targetId)) !== gameWindow) await send("Target.closeTarget", { targetId: t.targetId });
+  for (const t of pages) {
+    const w = await windowOf(t.targetId).catch(() => gameWindow);
+    if (w !== gameWindow) await send("Target.closeTarget", { targetId: t.targetId }).catch(() => {});
+  }
   const { targetId: neighbor } = await send("Target.createTarget", { url: optionsUrl, background: true });
   const { sessionId: ns } = await send("Target.attachToTarget", { targetId: neighbor, flatten: true });
   await sleep(1000);

@@ -15,6 +15,7 @@ export function buildPrompt(categoryIds) {
     "name: the first header line (the unique or rare name; for magic items the full name). base_type: the base item type (the second header line for rares and uniques; for normal items and currency the only header line).",
     "category: the trade category id of the item, one of: " + categoryIds.join(", ") + ". Empty if none fits.",
     "item_level: the Item Level number if shown, else 0. corrupted: true if the tooltip says Corrupted.",
+    "rune_sockets: the number of rune or soul core sockets shown on the item, 0 if none.",
     "sections: every text block below the header, in order. Start a new section at each horizontal separator line in the tooltip. Copy each line exactly as written, including numbers and + or - signs.",
     "If a number is followed by a range in parentheses, such as 161(155-169)%, keep only the number: 161%. Skip lines in curly braces such as { Prefix Modifier ... }.",
     "Never guess text you cannot read.",
@@ -31,9 +32,10 @@ const SCHEMA = {
     category: { type: "STRING" },
     item_level: { type: "INTEGER" },
     corrupted: { type: "BOOLEAN" },
+    rune_sockets: { type: "INTEGER" },
     sections: { type: "ARRAY", items: { type: "ARRAY", items: { type: "STRING" } } },
   },
-  required: ["found", "rarity", "name", "base_type", "category", "item_level", "corrupted", "sections"],
+  required: ["found", "rarity", "name", "base_type", "category", "item_level", "corrupted", "rune_sockets", "sections"],
 };
 
 export async function readTooltip({ apiKey, model, jpegBase64, categoryIds, fetchImpl = fetch, timeoutMs = 30000 }) {
@@ -90,6 +92,7 @@ export function parseGeminiPayload(payload) {
   } catch {
     throw new StageError("gemini", "answer was not JSON");
   }
+  item.rune_sockets = Number.isInteger(item.rune_sockets) && item.rune_sockets > 0 ? item.rune_sockets : 0;
   if (!Array.isArray(item.sections)) item.sections = [];
   item.sections = item.sections
     .filter(Array.isArray)
