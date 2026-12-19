@@ -37,6 +37,15 @@ test("rare weapon from the real Gemini read searches its explicit mods only, not
   assert.deepEqual(body.sort, { price: "asc" });
 });
 
+test("amulet implicit in its own section is left out, so its life regen is searched once at the explicit roll", () => {
+  const pendant = parseGeminiPayload(fixture("gemini-corpse-pendant.json"));
+  const { body, used } = buildQuery(pendant, ctx);
+  const regen = matchLine("3.4 Life Regeneration per second", ctx.stats.get("explicit")).id;
+  const filters = body.query.stats.flatMap((g) => g.filters);
+  assert.deepEqual(filters.filter((f) => f.id === regen), [{ id: regen, value: { min: 2.8 } }]);
+  assert.deepEqual(used.slice(0, 2), ["Amulet", "all 6 mods at 85%+ of yours"]);
+});
+
 test("reduced and less lines match the increased and more stat with a negative value", () => {
   const m = matchLine("10% reduced Attack Speed", ctx.stats.get("explicit"));
   assert.equal(m.id, "explicit.stat_681332047");

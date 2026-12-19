@@ -1,0 +1,41 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{\n  \"found\": true,\n  \"rarity\": \"rare\",\n  \"name\": \"Corpse Pendant\",\n  \"base_type\": \"Crimson Amulet\",\n  \"category\": \"accessory.amulet\",\n  \"item_level\": 0,\n  \"corrupted\": false,\n  \"sections\": [\n    [\n      \"Amulet\"\n    ],\n    [\n      \"Requires: Level 56\"\n    ],\n    [\n      \"2 Life Regeneration per second\"\n    ],\n    [\n      \"17% increased Evasion Rating\",\n      \"+44 to maximum Energy Shield\",\n      \"+156 to maximum Mana\",\n      \"+2 to Level of all Spell Skills\",\n      \"19% increased Critical Hit Chance\",\n      \"3.4 Life Regeneration per second\"\n    ]\n  ]\n}",
+      "thoughtSignature": "EqgBCqUBAVjVB3vjlv1p8aMUJdkg2Rn1eEn2+Hhs+IF6LxTttKpjKQJURL7HiY/RU06TqcTKxja1CeOYjywiEKkmxe4wR+1LS6SskHiGfIN11vE0SojB9qExOaHA24iw1c34IBntfDIYWIBKuIhJcXqVDsA9MOXVrWA+zzAijsAieHbMpZjM/IhEcpJ1zebsGIKDzoksvv0SYzhYNK0WVDVRLrKRBBupANnj"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 2084,
+  "candidatesTokenCount": 205,
+  "totalTokenCount": 2289,
+  "promptTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 984
+   },
+   {
+    "modality": "IMAGE",
+    "tokenCount": 1100
+   }
+  ],
+  "candidatesTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 205
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-helium",
+ "responseId": "mgMma7_-FuL6nsEP67Ln6QM"
+}

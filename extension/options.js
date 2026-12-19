@@ -91,7 +91,8 @@ renderKeys();
 keyInput.value = settings.geminiKey || "";
 statusSelect.value = settings.status || "securable";
 editAfterCheckBox.checked = settings.editAfterCheck !== false;
-modelInput.value = settings.model || DEFAULT_MODEL;
+modelInput.placeholder = DEFAULT_MODEL + " (default)";
+modelInput.value = settings.model || "";
 if (settings.league) addOption(settings.league);
 leagueSelect.value = settings.league || "";
 
@@ -112,7 +113,7 @@ document.getElementById("save").addEventListener("click", async () => {
   await chrome.storage.local.set({
     keys,
     geminiKey: keyInput.value.trim(),
-    model: modelInput.value.trim() || DEFAULT_MODEL,
+    model: modelInput.value.trim(),
     league: leagueSelect.value,
     status: statusSelect.value,
     editAfterCheck: editAfterCheckBox.checked,

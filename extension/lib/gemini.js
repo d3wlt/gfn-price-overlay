@@ -1,6 +1,7 @@
 import { StageError } from "./item.js";
 
-export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_MODEL = "gemini-4-helium";
+export const FORMER_DEFAULT_MODELS = ["gemini-3.5-flash-lite"];
 
 export function buildPrompt(categoryIds) {
   return [
@@ -41,7 +42,7 @@ export async function readTooltip({ apiKey, model, jpegBase64, categoryIds, fetc
         ],
       },
     ],
-    generationConfig: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 },
+    generationConfig: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0, thinkingConfig: { thinkingLevel: "low" } },
   };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
