@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL } from "./lib/gemini.js";
+import { DEFAULT_MODEL, chosenModel } from "./lib/gemini.js";
 import { defaultLeague } from "./lib/trade.js";
 
 const keyInput = document.getElementById("key");
@@ -92,7 +92,7 @@ keyInput.value = settings.geminiKey || "";
 statusSelect.value = settings.status || "securable";
 editAfterCheckBox.checked = settings.editAfterCheck !== false;
 modelInput.placeholder = DEFAULT_MODEL + " (default)";
-modelInput.value = settings.model || "";
+modelInput.value = chosenModel(settings.model);
 if (settings.league) addOption(settings.league);
 leagueSelect.value = settings.league || "";
 

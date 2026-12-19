@@ -1,5 +1,5 @@
 import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap, summarizeListings, ageText, StageError } from "./lib/item.js";
-import { readTooltip, DEFAULT_MODEL, FORMER_DEFAULT_MODELS } from "./lib/gemini.js";
+import { readTooltip, DEFAULT_MODEL, chosenModel } from "./lib/gemini.js";
 import { loadTradeData, categoryMap, searchAndFetch, defaultLeague, createBudget } from "./lib/trade.js";
 import { loadRates, estimatePrice, inDivine } from "./lib/price.js";
 
@@ -107,7 +107,7 @@ async function runCheck(jpegBase64) {
   const { item, usage } = await timed(ms, "gemini", () =>
     readTooltip({
       apiKey: settings.geminiKey,
-      model: settings.model || DEFAULT_MODEL,
+      model: chosenModel(settings.model) || DEFAULT_MODEL,
       jpegBase64,
       categoryIds: [...ctx.categories.keys()],
     })
@@ -164,11 +164,6 @@ const HANDLERS = {
   "search-again": (message) => runEdited(message.checkId, message.edits),
   "open-trade": (message, sender) => openTrade(message.checkId, message.edits, sender.tab),
 };
-
-chrome.runtime.onInstalled.addListener(async () => {
-  const { model } = await chrome.storage.local.get("model");
-  if (FORMER_DEFAULT_MODELS.includes(model)) await chrome.storage.local.remove("model");
-});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handler = message && sender.tab && Object.hasOwn(HANDLERS, message.type) && HANDLERS[message.type];

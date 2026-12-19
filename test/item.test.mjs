@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { buildQuery, buildStatIndex, buildTypeMap, buildNameMap, buildGroupMap, matchLine, summarizeListings, ageText } from "../extension/lib/item.js";
-import { parseGeminiPayload } from "../extension/lib/gemini.js";
+import { parseGeminiPayload, chosenModel } from "../extension/lib/gemini.js";
 import { categoryMap, defaultLeague, loadTradeData, searchAndFetch } from "../extension/lib/trade.js";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/" + name, import.meta.url)));
@@ -44,6 +44,12 @@ test("amulet implicit in its own section is left out, so its life regen is searc
   const filters = body.query.stats.flatMap((g) => g.filters);
   assert.deepEqual(filters.filter((f) => f.id === regen), [{ id: regen, value: { min: 2.8 } }]);
   assert.deepEqual(used.slice(0, 2), ["Amulet", "all 6 mods at 85%+ of yours"]);
+});
+
+test("a saved former default model counts as no choice, so the current default is used", () => {
+  assert.equal(chosenModel("gemini-3.5-flash-lite"), "");
+  assert.equal(chosenModel(undefined), "");
+  assert.equal(chosenModel("gemini-4-hydrogen"), "gemini-4-hydrogen");
 });
 
 test("reduced and less lines match the increased and more stat with a negative value", () => {

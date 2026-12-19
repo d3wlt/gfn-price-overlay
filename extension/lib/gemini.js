@@ -1,7 +1,11 @@
 import { StageError } from "./item.js";
 
 export const DEFAULT_MODEL = "gemini-4-helium";
-export const FORMER_DEFAULT_MODELS = ["gemini-3.5-flash-lite"];
+const FORMER_DEFAULT_MODELS = ["gemini-3.5-flash-lite"];
+
+export function chosenModel(saved) {
+  return saved && !FORMER_DEFAULT_MODELS.includes(saved) ? saved : "";
+}
 
 export function buildPrompt(categoryIds) {
   return [
