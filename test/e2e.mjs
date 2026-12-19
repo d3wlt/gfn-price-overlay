@@ -128,6 +128,7 @@ try {
   });
   await send("Fetch.enable", { patterns: [{ urlPattern: "https://play.geforcenow.com/*" }] }, s);
   await send("Page.enable", {}, s);
+  await send("Browser.grantPermissions", { origin: "https://play.geforcenow.com", permissions: ["keyboardLock"] }).catch((e) => console.log("keyboard lock permission: " + e.message));
   await send("Page.navigate", { url: "https://play.geforcenow.com/mall/" }, s);
   await sleep(3000);
   await send("Target.activateTarget", { targetId });
@@ -135,6 +136,8 @@ try {
     (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, ...extra }, s)).result.value;
 
   await evaluate("document.getElementById('fullscreen-container').requestFullscreen().then(() => 'ok', (e) => e.name)", { userGesture: true });
+  const keyboardLock = await evaluate("navigator.keyboard.lock().then(() => 'locked', (e) => e.name)", { userGesture: true });
+  console.log("keyboard lock (as GeForce NOW does): " + keyboardLock);
   await sleep(1000);
   const fs = await evaluate("document.fullscreenElement && document.fullscreenElement.id");
   check("page is fullscreen", "fullscreen-container", fs === "fullscreen-container", String(fs));
@@ -179,11 +182,18 @@ try {
   const shot = await send("Page.captureScreenshot", { format: "png" }, s);
   writeFileSync(shotPath, Buffer.from(shot.data, "base64"));
 
-  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key, modifiers: 8 }, s);
-  await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers: 8 }, s);
+  const esc = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 };
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...esc }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...esc }, s);
   await sleep(300);
-  const hidden = await evaluate("document.querySelector('[popover]').style.display");
-  check("Shift+F9 hides the panel", "none", hidden === "none", hidden);
+  const hidden = await evaluate("[document.querySelector('[popover]').style.display, String(document.pointerLockElement && document.pointerLockElement.id), window.gameKeys.join(',') || 'none'].join(' | ')");
+  check("Esc closes the open panel, gives the mouse back and the game does not get it", "none | remote-video | none", hidden === "none | remote-video | none", hidden);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...esc }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...esc }, s);
+  await sleep(300);
+  const escPassed = await evaluate("window.gameKeys.join(',') || 'none'");
+  check("Esc with the panel closed goes to the game", "Escape", escPassed === "Escape", escPassed);
+  await evaluate("window.gameKeys = []");
 
   const popover = "document.querySelector('[popover]')";
   const keyPress = async (k, modifiers = 0) => {
@@ -380,7 +390,7 @@ try {
   await keyPress(key, 8);
   await sleep(300);
   const shiftF9 = await evaluate("window.gameKeys.join(',') || 'none'");
-  check("the old hide combination goes back to the game", "F9", shiftF9 === "F9", shiftF9);
+  check("Shift+F9, no longer a shortcut, goes to the game", "F9", shiftF9 === "F9", shiftF9);
 
   await send("Browser.setWindowBounds", { windowId: otherWindow, bounds: { windowState: "minimized" } });
   await sleep(1000);

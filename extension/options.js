@@ -111,7 +111,7 @@ document.getElementById("save").addEventListener("click", async () => {
   }
   status.classList.remove("bad");
   await chrome.storage.local.set({
-    keys,
+    keys: K.changed(keys),
     geminiKey: keyInput.value.trim(),
     model: modelInput.value.trim(),
     league: leagueSelect.value,

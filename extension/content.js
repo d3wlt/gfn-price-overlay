@@ -216,7 +216,7 @@
     return [
       header([title], ERROR),
       el({ padding: "10px 16px 0", textWrap: "pretty" }, detail && el({ color: MUTED, fontSize: "12px", marginBottom: "4px" }, detail), message),
-      footer((version ? "v" + version + " · " : "") + keyName("hide") + " hides"),
+      footer((version ? "v" + version + " · " : "") + keyName("hide") + " closes"),
     ];
   }
 
@@ -246,7 +246,7 @@
       top,
       track,
       el({ padding: "0 16px", textAlign: "center", color: MUTED, fontSize: "12.5px" }, "Gemini, then the trade site. Usually 5 to 20 s."),
-      footer(keyName("hide") + " hides"),
+      footer(keyName("hide") + " closes"),
     ];
   }
 
@@ -599,7 +599,7 @@
         { padding: "0 12px 7px", textAlign: "center", fontSize: "11.5px", color: FAINT, fontVariantNumeric: "tabular-nums", textWrap: "balance" },
         editing
           ? keyName("edit") + " or Done gives the mouse back · Enter searches"
-          : (r.tokens ? r.tokens + " tokens · " : "") + "v" + response.version + " · " + keyName("hide") + " hides · " + keyName("edit") + " edits"
+          : (r.tokens ? r.tokens + " tokens · " : "") + "v" + response.version + " · " + keyName("hide") + " closes · " + keyName("edit") + " edits"
       )
     );
     return out;
@@ -816,7 +816,7 @@
   }
 
   function plainTyping(e) {
-    return !e.altKey && !e.ctrlKey && !e.metaKey && !/^F\d+$/.test(e.code);
+    return !e.altKey && !e.ctrlKey && !e.metaKey && !/^(F\d+|Escape)$/.test(e.code);
   }
 
   const swallowed = new Set();
@@ -824,7 +824,8 @@
 
   function onKey(e) {
     const typing = typingInPanel(e);
-    const action = e.type === "keydown" && !e.repeat && !(typing && plainTyping(e)) ? K.actionFor(bindings, e) : null;
+    let action = e.type === "keydown" && !e.repeat && !(typing && plainTyping(e)) ? K.actionFor(bindings, e) : null;
+    if (action === "hide" && !isShown()) action = null;
     if (action || (editMode && e.type === "keydown")) swallowed.add(e.code);
     const held = !action && swallowed.has(e.code);
     if (e.type === "keyup") swallowed.delete(e.code);

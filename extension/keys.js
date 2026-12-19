@@ -1,9 +1,10 @@
 globalThis.gfnKeys = (() => {
   const ACTIONS = {
     check: { label: "Price check", binding: { code: "F9", alt: false, shift: false, ctrl: false, meta: false } },
-    hide: { label: "Hide the panel", binding: { code: "F9", alt: false, shift: true, ctrl: false, meta: false } },
+    hide: { label: "Close the panel (only while it is open)", binding: { code: "Escape", alt: false, shift: false, ctrl: false, meta: false } },
     edit: { label: "Open or close the edit view (frees the mouse)", binding: { code: "F9", alt: true, shift: false, ctrl: false, meta: false } },
   };
+  const FORMER_DEFAULTS = { hide: [{ code: "F9", alt: false, shift: true, ctrl: false, meta: false }] };
   const MODIFIER_CODES = /^(Shift|Control|Alt|Meta|OS)(Left|Right)?$|^CapsLock$|^Fn/;
 
   function defaults() {
@@ -19,10 +20,17 @@ globalThis.gfnKeys = (() => {
     if (stored && typeof stored === "object") {
       for (const action of Object.keys(ACTIONS)) {
         const b = stored[action];
-        if (isBinding(b)) out[action] = { code: b.code, alt: !!b.alt, shift: !!b.shift, ctrl: !!b.ctrl, meta: !!b.meta };
+        if (!isBinding(b)) continue;
+        const binding = { code: b.code, alt: !!b.alt, shift: !!b.shift, ctrl: !!b.ctrl, meta: !!b.meta };
+        if (!(FORMER_DEFAULTS[action] || []).some((f) => same(f, binding))) out[action] = binding;
       }
     }
     return out;
+  }
+
+  function changed(bindings) {
+    const base = defaults();
+    return Object.fromEntries(Object.entries(bindings).filter(([action, b]) => !base[action] || !same(base[action], b)));
   }
 
   function fromEvent(e) {
@@ -42,6 +50,7 @@ globalThis.gfnKeys = (() => {
   }
 
   function keyName(code) {
+    if (code === "Escape") return "Esc";
     if (/^Key[A-Z]$/.test(code)) return code.slice(3);
     if (/^Digit\d$/.test(code)) return code.slice(5);
     if (/^Numpad/.test(code)) return "Num " + code.slice(6);
@@ -63,5 +72,5 @@ globalThis.gfnKeys = (() => {
     return clashes;
   }
 
-  return { ACTIONS, defaults, resolve, fromEvent, same, actionFor, name, duplicates };
+  return { ACTIONS, defaults, resolve, changed, fromEvent, same, actionFor, name, duplicates };
 })();

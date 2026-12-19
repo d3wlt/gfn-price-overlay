@@ -70,7 +70,7 @@ const ok = (result) => {
     ? { data: 40, gemini: Math.round(total * 0.8), rates: 0 }
     : { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.7.1", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.7.2", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({
