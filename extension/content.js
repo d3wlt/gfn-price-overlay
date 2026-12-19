@@ -670,6 +670,11 @@
     });
   }
 
+  function closeEditMode() {
+    hide();
+    leaveEditMode(true, false);
+  }
+
   function rerenderEdit() {
     const scroll = panel.scrollTop;
     show(renderResult(lastResponse, true), true);
@@ -772,7 +777,7 @@
     }
     if (e.type !== "click") return;
     const action = e.target.closest("[data-action]");
-    if (action && action.dataset.action === "done") return leaveEditMode(true, true);
+    if (action && action.dataset.action === "done") return closeEditMode();
     if (searching) return;
     const toggle = e.target.closest("[data-mod-toggle]");
     if (toggle) {
@@ -834,7 +839,7 @@
     }
     e.preventDefault();
     if (action === "edit") {
-      editMode ? leaveEditMode(true, true) : enterEditMode();
+      editMode ? closeEditMode() : enterEditMode();
       return;
     }
     if (editMode) leaveEditMode(true, false);

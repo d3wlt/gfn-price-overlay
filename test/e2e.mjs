@@ -341,8 +341,8 @@ try {
   const doneMid = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents].join(' | ')");
   check("Done works while a search is running", "true | remote-video | none", midSearch + " | " + doneMid === "true | remote-video | none", midSearch + " | " + doneMid);
   await sleep(8000);
-  const afterStale = await evaluate("document.querySelectorAll('[data-mod-bound]').length + ' | ' + " + popover + ".textContent.includes('Searching...')");
-  check("the cancelled search does not bring the edit view back", "0 | false", afterStale === "0 | false", afterStale);
+  const afterStale = await evaluate(popover + ".style.display + ' | ' + " + popover + ".style.pointerEvents");
+  check("the cancelled search does not bring the panel back", "none | none", afterStale === "none | none", afterStale);
 
   await keyPress(key, 1);
   await sleep(500);
@@ -353,8 +353,18 @@ try {
 
   await clickAt("[data-action='done']");
   await sleep(500);
-  const back = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents, " + popover + ".style.display, document.querySelectorAll('[data-mod-bound]').length].join(' | ')");
-  check("Done gives the mouse back and leaves a read-only result", "remote-video | none | block | 0", back === "remote-video | none | block | 0", back);
+  const back = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.pointerEvents, " + popover + ".style.display].join(' | ')");
+  check("Done gives the mouse back and closes the panel", "remote-video | none | none", back === "remote-video | none | none", back);
+
+  await keyPress(key, 1);
+  await sleep(500);
+  const reopened = await evaluate(popover + ".style.display + ' | ' + document.querySelectorAll('[data-mod-bound]').length");
+  await keyPress(key, 1);
+  await sleep(500);
+  const toggledShut = await evaluate("[String(document.pointerLockElement && document.pointerLockElement.id), " + popover + ".style.display, window.gameKeys.join(',') || 'none'].join(' | ')");
+  check("Option+F9 after Done reopens the edit view, and Option+F9 again closes it and gives the mouse back", "block | edit view | remote-video | none | none", reopened.startsWith("block | ") && !reopened.endsWith(" | 0") && toggledShut === "remote-video | none | none", reopened + " | " + toggledShut);
+  await keyPress(key, 1);
+  await sleep(500);
 
   const rebound = await send(
     "Runtime.evaluate",
