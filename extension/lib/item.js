@@ -178,19 +178,14 @@ function prefersLocal(item, ctx) {
   return group === "weapon" || group === "armour";
 }
 
-function statGroups(picked, edited) {
+function statGroups(picked) {
   const singles = picked.filter((m) => m.ids.length === 1);
-  const multis = picked.filter((m) => m.ids.length > 1);
-  const allowMiss = !edited && picked.length >= 3 && singles.length >= 2;
   const groups = [];
-  if (singles.length > 0) {
-    const filters = singles.map((m) => filterWith(m.ids[0], m.kind, m.bound));
-    groups.push(allowMiss ? { type: "count", value: { min: singles.length - 1 }, filters } : { type: "and", filters });
-  }
-  for (const m of multis) {
+  if (singles.length > 0) groups.push({ type: "and", filters: singles.map((m) => filterWith(m.ids[0], m.kind, m.bound)) });
+  for (const m of picked.filter((m) => m.ids.length > 1)) {
     groups.push({ type: "count", value: { min: 1 }, filters: m.ids.map((id) => filterWith(id, m.kind, m.bound)) });
   }
-  return { groups, missed: allowMiss ? 1 : 0 };
+  return groups;
 }
 
 function pickedText(count) {
@@ -231,7 +226,7 @@ export function buildQuery(item, ctx, edits = null) {
     if (explicit && explicit.matches.some((m) => m.id)) {
       const mods = modsOf(explicit, edits);
       const picked = mods.filter((m) => m.used);
-      const { groups, missed } = statGroups(picked, !!edits);
+      const groups = statGroups(picked);
       if (groups.length > 0) query.stats = groups;
       const typeFilters = { rarity: { option: "nonunique" } };
       if (ctx.categories.has(item.category)) {
@@ -245,7 +240,7 @@ export function buildQuery(item, ctx, edits = null) {
       used.push(
         edits
           ? pickedText(picked.length)
-          : (missed === 0 ? "all " + picked.length : picked.length - missed + " of " + picked.length) + " mods at 85%+ of yours"
+          : (picked.length === 1 ? "1 mod" : "all " + picked.length + " mods") + " at 85%+ of yours"
       );
       return finish(explicit, mods);
     }

@@ -23,8 +23,8 @@ test("rare weapon from the real Gemini read searches its explicit mods only, not
     category: { option: "weapon.twosword" },
   });
   const group = body.query.stats[0];
-  assert.equal(group.type, "count");
-  assert.deepEqual(group.value, { min: 5 });
+  assert.equal(group.type, "and");
+  assert.equal(group.value, undefined);
   assert.deepEqual(group.filters, [
     { id: "explicit.stat_210067635", value: { min: 19 } },
     { id: "explicit.stat_1368271171", value: { min: 12 } },
@@ -33,7 +33,7 @@ test("rare weapon from the real Gemini read searches its explicit mods only, not
     { id: "explicit.stat_9187492", value: { min: 3.4 } },
     { id: "explicit.stat_1940865751", value: { min: 24 } },
   ]);
-  assert.deepEqual(used, ["Two-Handed Sword", "5 of 6 mods at 85%+ of yours", "not corrupted"]);
+  assert.deepEqual(used, ["Two-Handed Sword", "all 6 mods at 85%+ of yours", "not corrupted"]);
   assert.deepEqual(body.sort, { price: "asc" });
 });
 
@@ -129,14 +129,14 @@ test("same-text duplicate stats become their own count-1 group", () => {
   assert.ok(used.includes("all 2 mods at 85%+ of yours"));
 });
 
-test("the one allowed miss applies to single-id mods only", () => {
+test("every picked mod is required: single-id mods in one and group, same-text duplicates in their own count-1 group", () => {
   const lines = ["+30 to Spirit", "+85 to maximum Life", "+30 to Strength", "+30 to Dexterity"];
   const { body, used } = buildQuery(rare("accessory.ring", lines), ctx);
   assert.equal(body.query.stats.length, 2);
-  assert.deepEqual(body.query.stats[0].value, { min: 2 });
+  assert.equal(body.query.stats[0].type, "and");
   assert.equal(body.query.stats[0].filters.length, 3);
   assert.deepEqual(body.query.stats[1].value, { min: 1 });
-  assert.ok(used.includes("3 of 4 mods at 85%+ of yours"));
+  assert.ok(used.includes("all 4 mods at 85%+ of yours"));
 });
 
 test("lower-is-better stats get a max bound, higher-is-better a min", () => {
@@ -253,7 +253,7 @@ test("two or more elemental resistances search the trade site's total instead, a
     { id: "explicit.stat_2923486259", value: { min: 12 } },
     { id: "pseudo.pseudo_total_elemental_resistance", value: { min: 68 } },
   ]);
-  assert.ok(used.includes("2 of 3 mods at 85%+ of yours"));
+  assert.ok(used.includes("all 3 mods at 85%+ of yours"));
 });
 
 test("a single elemental resistance stays a normal mod with no total row", () => {

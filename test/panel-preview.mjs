@@ -53,7 +53,7 @@ const ok = (result) => {
   const total = result.ms;
   const ms = { data: 40, gemini: Math.round(total * 0.4), search: Math.round(total * 0.3), fetch: Math.round(total * 0.2), rates: 0 };
   ms.total = total;
-  return { ok: true, version: "0.6.0", result: { ...result, estimate, ms } };
+  return { ok: true, version: "0.6.1", result: { ...result, estimate, ms } };
 };
 const cases = {
   rare: ok({
@@ -108,7 +108,7 @@ const cases = {
   stress: ok({
     item: { name: "Dread Ruin", base: "Expert Feathered Robe of the Underground Wilderness", rarity: "rare", corrupted: true },
     league: "HC Conquerors of Wraeclast",
-    used: ["Body Armour", "5 of 6 mods at 85%+ of yours"],
+    used: ["Body Armour", "all 6 mods at 85%+ of yours"],
     total: 10000,
     listings: [
       { amount: 1250, currency: "exalted", age: "3m" },
