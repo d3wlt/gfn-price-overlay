@@ -2,8 +2,6 @@
 
 Sources read: https://www.poeoverlay.com/features/price-checker, https://www.poeoverlay.com/download/poe-overlay-ii, https://www.poeoverlay.com/changelog/poe-overlay-ii (v0.1.0 to v1.79.0, Dec 17 2026), https://www.poeoverlay.com/faq. The GitHub repo Kyusung4698/PoE-Overlay holds only the old PoE1 app (code last changed 2021-01); PoE Overlay II source is not public. Windows only; FAQ: "PoE Overlay must run on the same machine as the game" and GeForce NOW is not supported. It reads items through the game's item copy (Ctrl+C text).
 
-Reference screenshot of the Evaluate window: `/Users/__USER__/ops/state/router/inbox/-1003759295775_30646/20261218-173902-48890-1.jpg`
-
 ## Estimates
 - Rares: ML model trained on real sales, "without searching the trade site first", so no rate limit per check.
 - Range and reliability rating per estimate ("≈ 112 div / range 77.9 to 161 · reliability High").
