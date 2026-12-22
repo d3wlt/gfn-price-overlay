@@ -5,6 +5,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "e2e": "node test/e2e.mjs test/fixtures/spirit-fang-1280.jpg /tmp/gfn-e2e-shot.png",
-    "preview": "node test/panel-preview.mjs /tmp/gfn-panel-preview"
-  }
+    "preview": "node test/panel-preview.mjs /tmp/gfn-panel-preview",
+    "package": "rm -rf dist && mkdir -p dist/gfn-price-overlay && cp -R extension/ dist/gfn-price-overlay/ && cd dist && zip -qrX gfn-price-overlay.zip gfn-price-overlay"
+  },
+  "version": "0.7.3"
 }

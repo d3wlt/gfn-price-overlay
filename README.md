@@ -1,4 +1,14 @@
-# GFN Price Overlay
+<p align="center">
+  <img src="assets/logo.svg" width="128" height="128" alt="GFN Price Overlay logo">
+</p>
+
+<h1 align="center">GFN Price Overlay</h1>
+
+<p align="center">
+  <a href="https://github.com/d3wlt/gfn-price-overlay/releases/latest/download/gfn-price-overlay.zip"><b>Download the latest version (.zip)</b></a>
+  ·
+  <a href="https://github.com/d3wlt/gfn-price-overlay/releases">All releases</a>
+</p>
 
 A browser extension that price-checks Path of Exile 2 items while you play on GeForce NOW in the browser.
 
@@ -28,11 +38,13 @@ Desktop price checkers for Path of Exile 2 (Exiled Exchange 2, PoE Overlay II) c
 
 The extension is not in the Chrome Web Store. Load it unpacked:
 
-1. Download or clone this repository.
+1. Download [`gfn-price-overlay.zip`](https://github.com/d3wlt/gfn-price-overlay/releases/latest/download/gfn-price-overlay.zip) from the latest release and unzip it. Keep the `gfn-price-overlay` folder somewhere permanent: the browser loads the extension from it.
 2. Open `chrome://extensions` (Brave: `brave://extensions`) and turn on Developer mode.
-3. Click "Load unpacked" and choose the `extension` folder.
+3. Click "Load unpacked" and choose the `gfn-price-overlay` folder.
 4. Open the extension's options page (Details, then Extension options). Paste your Gemini API key, check the league, and click Save.
 5. Reload the GeForce NOW tab if it was already open.
+
+To update, download the new zip, replace the contents of the same folder, and click the reload arrow on the extension's card in `chrome://extensions`. Your settings and key stay. To run the code straight from a clone instead, load the repository's `extension` folder.
 
 ## Use
 
@@ -74,7 +86,10 @@ Requires Node.js 22 or newer. The extension has no build step and no npm depende
 ```sh
 npm test            # unit tests (node --test)
 npm run preview     # renders the panel states to /tmp/gfn-panel-preview
+npm run package     # builds dist/gfn-price-overlay.zip, the release download
 ```
+
+To release, bump `version` in `extension/manifest.json` and `package.json`, run `npm run package`, and attach `dist/gfn-price-overlay.zip` to a GitHub release tagged `v<version>`. Keep the file name the same, so the README's download link keeps working.
 
 The end-to-end test loads the extension in Chrome for Testing, serves a fake GeForce NOW page that plays `test/fixtures/spirit-fang-1280.jpg` as video, enters fullscreen with pointer lock, and presses the shortcuts. It makes one real Gemini call and one real trade search:
 
@@ -86,6 +101,7 @@ Layout:
 
 - `extension/`: the extension (manifest V3). `content.js` handles the keys, the frame grab and the panel; `background.js` runs Gemini, the trade search and the rate budget; `lib/` holds the parsing, query, pricing and cache code.
 - `test/`: unit tests, the end-to-end test and recorded fixtures.
+- `assets/`: the logo (`logo.svg`, and `logo-small.svg` for the 16 and 32 px icons).
 - `scripts/lower-is-better.mjs`: regenerates `extension/lib/stat-hints.js` from Exiled Exchange 2's stat data.
 - `notes/`: design notes on how Exiled Exchange 2 and PoE Overlay II price-check, used as the spec.
 - `spike/`: the first proof that an overlay, a frame grab and a hotkey work over browser GeForce NOW.

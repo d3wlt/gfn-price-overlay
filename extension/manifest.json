@@ -1,8 +1,14 @@
 {
   "manifest_version": 3,
   "name": "GFN Price Overlay",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Path of Exile 2 price check on GeForce NOW in the browser: F9 reads the item tooltip and shows trade prices.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "storage"
   ],
